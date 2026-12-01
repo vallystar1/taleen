@@ -131,6 +131,7 @@
     } catch { /* لا صوت */ }
     SND.wake = null; speaking = false;
   }
+  const nWords = (n) => (n === 1 ? 'كلمة واحدة' : n === 2 ? 'كلمتان' : n >= 3 && n <= 10 ? `${ar(n)} كلمات` : `${ar(n)} كلمة`);
   const pad3 = (n) => String(n).padStart(3, '0');
   const RREC = { qaloon: [270, 'mahmoud-husary/r5'], warsh: [120, 'mahmoud-husary/r3'], bazzi: [296, 'okasha-kameny/r2'], doori: [269, 'mahmoud-husary/r4'], soosi: [65, 'abdulrasheed-sufi/r2'], shouba: [305, 'ali-hudhaifi/r3'] };
   async function timings(id, s) {
@@ -309,7 +310,7 @@
     const locate = (k) => (INDEX ? INDEX.get(k) || [] : []);
     R.sess = new E.Session(R.words, { level: c.level, locate, variants, autoStart: c.auto && c.mode === 'tasmee' });
     R.cfg = { riwaya: c.riwaya, s, from, to, mode: c.mode, assignment: R.nextAssignment || null }; R.nextAssignment = null;
-    R.log = []; R.srFails = 0; R.stopping = false; R.active = true; R.startT = Date.now(); R.lastProgress = Date.now(); R.hint = 0;
+    R.log = []; R.preLast = -1; R.srFails = 0; R.stopping = false; R.active = true; R.startT = Date.now(); R.lastProgress = Date.now(); R.hint = 0;
     byId('rlog').innerHTML = ''; byId('mic').setAttribute('aria-pressed', 'true'); byId('mic').querySelector('span').textContent = 'إيقاف';
     updatePos();
     if (pre) {
@@ -317,7 +318,7 @@
       else {
         live('أكمل الآية'); await say(pre.words.join(' '));
         // الكلمات التي قالها التطبيق تُحسب مقروءة
-        pre.words.forEach((w) => R.sess.feedWord(w));
+        pre.words.forEach((w) => R.sess.feedWord(w)); R.preLast = R.sess.lastOk;
       }
     } else live(c.auto ? 'أنا أسمعك. ابدأ من أي آية في السورة' : `أنا أسمعك. ابدأ من الآية ${ar(from)}`);
     if (!R.active) return; // ضغط «إيقاف» أثناء الاستماع للآية
@@ -338,13 +339,15 @@
   }
   async function finish() {
     if (R.active) { R.active = false; clearInterval(R.hintT); try { await pauseListen(); } catch { /* */ } }
-    const S = R.sess; if (!S || !S.started) { resetMic(); live('لم يبدأ التسميع'); return; }
+    const S = R.sess;
+    // 2.5.2: ما فيش نتيجة لو الطالب ما قرأش ولا كلمة بنفسه (الكلمات اللي التطبيق نطقها في «اختبرني» ما تتحسبش)
+    if (!S || !S.started || S.lastOk <= (R.preLast ?? -1)) { resetMic(); alertMsg('لم أسمع منك أي كلمة من الآيات، فلم يُسجَّل تسميع. اضغط «اسمعني» واقرأ بصوت واضح.'); return; }
     const sc = S.score(); const dur = Math.round((Date.now() - R.startT) / 1000);
     const errAyat = new Set(R.log.filter((x) => !['located', 'add'].includes(x.ev.type)).map((x) => (R.words[x.ev.i] || R.words[x.ev.from] || {}).a).filter(Boolean));
     const a1 = R.words[S.startAt || 0].a, a2 = R.words[Math.max(0, S.lastOk)].a;
     for (let a = a1; a <= a2; a++) recordAyah(R.cfg.s, a, errAyat.has(a));
     touchStreak();
-    const rec = { t: Date.now(), r: R.cfg.riwaya, s: R.cfg.s, a1, a2, mode: R.cfg.mode, pct: sc.pct, grade: sc.grade, errs: sc.errs, words: sc.covered, dur, log: R.log.map((x) => ({ k: x.d.k, h: x.d.html, cls: x.d.cls, a: (R.words[x.ev.i] || R.words[x.ev.from] || {}).a || 0 })) };
+    const rec = { t: Date.now(), r: R.cfg.riwaya, s: R.cfg.s, a1, a2, mode: R.cfg.mode, pct: sc.pct, grade: sc.grade, errs: sc.errs, words: Math.max(1, S.lastOk - Math.max(R.preLast ?? -1, (S.startAt || 0) - 1)), dur, log: R.log.map((x) => ({ k: x.d.k, h: x.d.html, cls: x.d.cls, a: (R.words[x.ev.i] || R.words[x.ev.from] || {}).a || 0 })) };
     rec.cid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`; rec.assignment_id = R.cfg.assignment; rec.full = !!S.done;
     DB.history.unshift(rec); DB.history = DB.history.slice(0, 300);
     if (DB.acct) { DB.acct.pending = (DB.acct.pending || []).concat([rec]).slice(-200); }
@@ -643,7 +646,7 @@
     $m.innerHTML = `<h2>نتيجة التسميع</h2>
       <section class="card score"><div class="ring" style="--p:${r.pct}" aria-hidden="true"><b>${ar(r.pct)}٪</b></div>
         <p><strong>${esc(r.grade)}</strong> — ${r.errs ? errN(r.errs) : 'بلا أخطاء، بارك الله فيك'}</p>
-        <p class="muted">سورة ${esc(sname(r.s))} من الآية ${ar(r.a1)} إلى ${ar(r.a2)}، برواية ${esc(RW[r.r])}، ${ar(r.words)} كلمة في ${r.dur >= 60 ? ar(Math.floor(r.dur / 60)) + ' دقيقة و' : ''}${ar(r.dur % 60)} ثانية.</p></section>
+        <p class="muted">سورة ${esc(sname(r.s))} من الآية ${ar(r.a1)} إلى ${ar(r.a2)}، برواية ${esc(RW[r.r])}، ${nWords(r.words)} في ${r.dur >= 60 ? ar(Math.floor(r.dur / 60)) + ' دقيقة و' : ''}${ar(r.dur % 60)} ثانية.</p></section>
       ${r.log.length ? `<h3>المواضع</h3><ul class="log">${r.log.map((x) => `<li class="${x.cls}"><span class="k">${esc(x.k)}:</span> ${x.h}</li>`).join('')}</ul>` : ''}
       <div class="row"><button type="button" class="primary" data-a="again">أعد التسميع</button>${r.errs ? ' <button type="button" data-a="fix">سمّع مواضع الخطأ فقط</button>' : ''} <button type="button" data-a="go-home">الرئيسية</button></div>`;
   };

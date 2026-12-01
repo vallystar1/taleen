@@ -192,3 +192,8 @@ details summary { color: var(--accent); }
 .qw.marked { background: var(--bad-soft); color: var(--bad); text-decoration: underline wavy var(--bad); }
 .ayn { display: inline-flex; align-items: center; justify-content: center; min-width: 1.6em; height: 1.6em; border-radius: 50%; border: 1px solid var(--gold); font-size: .8em; font-family: var(--f-ui); color: var(--gold-ink); }
 .live-call { border: 2px solid var(--gold); }
+
+/* 2.5.2: الحقول ما تعدّيش عرض الشاشة في الموبايل */
+input, select, textarea { max-width: 100%; min-width: 0; }
+.row > input:not([type=checkbox]):not([type=radio]), .row > select, .row > textarea { flex: 1 1 12rem; width: 100%; }
+main p, main a, main li, main td { overflow-wrap: anywhere; }
