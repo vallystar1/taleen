@@ -12,10 +12,10 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with: { node-version: 20 }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: 17 }
 
       - name: تثبيت المكتبات
@@ -25,11 +25,17 @@ jobs:
         run: |
           N=$((100 + ${{ github.run_number }}))
           echo "N=$N" >> $GITHUB_ENV
+          sed -i "s/^window.TALEEN_WEB = [0-9]*;/window.TALEEN_WEB = $N;/" www/config.js
+          grep -n "TALEEN_WEB" www/config.js
 
       - name: إنشاء مشروع الأندرويد
         run: |
           npx cap add android
+          J=android/app/src/main/java/com/mohamedgamal/taleen
+          test -f $J/MainActivity.java
+          cp native/android/*.java $J/
           npx cap sync android
+          ls $J
 
       - name: الأيقونة والإصدار والأذونات
         run: |
@@ -67,6 +73,14 @@ jobs:
           ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../taleen.apk
 
+      - name: توقيع تحديث الواجهة التلقائي (www/ota.txt و www/ota.sig)
+        env:
+          KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
+        run: |
+          chmod +x tools/ota-sign.sh
+          tools/ota-sign.sh www "$N" "$RUNNER_TEMP/taleen-release.keystore"
+          head -3 www/ota.txt
+
       - name: حزم الخادم للرفع على الاستضافة (الملفات على طول من غير فولدر)
         run: |
           php -l server/api.php && php -l server/lib/core.php && php -l server/install.php
@@ -75,7 +89,7 @@ jobs:
           echo "SV=$V" >> $GITHUB_ENV
           ls -la dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: { name: taleen-apk, path: taleen.apk }
 
       - name: نشر إصدار جديد
@@ -84,7 +98,8 @@ jobs:
           tag_name: v1.0.${{ env.N }}
           name: تالين — الإصدار 1.0.${{ env.N }}
           body: |
-            ملف التثبيت taleen.apk — يُنزَّل على الهاتف ويُفتح لتثبيته.
+            ملف التثبيت taleen.apk — يُنزَّل على الهاتف ويُفتح لتثبيته (إصدار الواجهة ${{ env.N }}).
+            التحديث التلقائي: ارفع taleen-update-v${{ env.SV }}.zip من لوحة المطوّر، والتطبيقات على الموبايلات هتتحدّث لوحدها.
             ملفات المنصة (إصدار الخادم ${{ env.SV }}):
             - taleen-v${{ env.SV }}.zip للتركيب الجديد: فيه ملف التثبيت. الملفات فيه على طول، فاعمل مجلد taleen في public_html وفكّه جوّاه.
             - taleen-update-v${{ env.SV }}.zip للتحديث: يُرفع من لوحة المطوّر ← «التحديث»، من غير ملف التثبيت.

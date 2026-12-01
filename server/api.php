@@ -748,7 +748,10 @@ case 'dev.version': {
         if (md5_file($f) !== $md5) { $files[] = ['path' => $path, 'state' => 'مختلف']; $bad++; }
     }
     $c = cfg();
-    out(['ok' => true, 'version' => T_VERSION, 'files_version' => $man['version'] ?? '', 'built' => $man['built'] ?? '',
+    $ota = (string) @file_get_contents(T_ROOT . '/www/ota.txt');
+    $otaWeb = preg_match('/^web (\d+)$/m', $ota, $om) ? (int) $om[1] : 0;
+    $otaNative = preg_match('/^native (\d+)$/m', $ota, $om) ? (int) $om[1] : 0;
+    out(['ok' => true, 'version' => T_VERSION, 'ota_web' => $otaWeb, 'ota_native' => $otaNative, 'ota_signed' => is_file(T_ROOT . '/www/ota.sig'), 'files_version' => $man['version'] ?? '', 'built' => $man['built'] ?? '',
         'schema' => (int) setting('schema', '1'), 'schema_code' => T_SCHEMA, 'checked' => count($man['files'] ?? []), 'bad' => $bad, 'missing' => $missing, 'files' => array_slice($files, 0, 200),
         'env' => [
             ['نسخة PHP', PHP_VERSION, version_compare(PHP_VERSION, '8.1', '>=')],

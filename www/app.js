@@ -478,6 +478,48 @@
   }
 
   // ------------------------------------------------------------------ الشاشات
+  // ------------------------------------------------------------------ 2.4.0: التحديث التلقائي للتطبيق
+  // الواجهة بتتحدّث لوحدها من الخادم (موقّعة بمفتاح التطبيق)؛ ولما التحديث يحتاج APK جديد بيظهر زرار تنزيل.
+  const UP = P.TaleenUpdate; const WEB = +window.TALEEN_WEB || 0;
+  const UPD = { state: '', web: 0, msg: '', last: 0 };
+  const otaUrl = () => { const u = apiUrl(window.TALEEN_SERVER); return u ? u.replace(/\/api\.php$/, '').replace(/\/server$/, '') + '/www/' : ''; };
+  async function checkUpdate(manual) {
+    if (!UP || !NATIVE || !otaUrl()) { if (manual) live('التحديث التلقائي يعمل في تطبيق الهاتف فقط'); return; }
+    if (UPD.state === 'busy') return;
+    UPD.state = 'busy'; UPD.last = Date.now(); if (manual) { live('أبحث عن تحديث…'); updRender(); }
+    try {
+      const r = await UP.prepare({ url: otaUrl(), current: WEB });
+      UPD.web = r.web || 0;
+      UPD.state = r.status === 'ready' ? 'ready' : r.status === 'native' ? 'native' : r.status === 'busy' ? 'busy' : 'none';
+      if (manual) live(UPD.state === 'ready' ? 'التحديث جاهز. اضغط «تطبيق التحديث الآن»' : UPD.state === 'native' ? 'يوجد إصدار جديد من التطبيق يحتاج تنزيله' : 'التطبيق محدّث');
+    } catch (e) { UPD.state = 'error'; UPD.msg = e.message || ''; if (manual) alertMsg('تعذّر البحث عن تحديث: ' + UPD.msg); }
+    updRender(); if (view === 'home') updHome();
+  }
+  async function bootUpdate() {
+    if (!UP || !NATIVE) return;
+    try {
+      await UP.ready();
+      const i = await UP.info();
+      // تحديث اتجهّز في المرة اللي فاتت: يتطبّق دلوقتي في أول الفتح قبل ما الطالب يبدأ
+      if (i.prepared > WEB && view === 'home') { live('جارٍ تطبيق تحديث تالين'); await UP.activate(); return; }
+    } catch { /* نكمّل عادي */ }
+    setTimeout(() => checkUpdate(false), 4000);
+    setInterval(() => { if (Date.now() - UPD.last > 6 * 3600e3) checkUpdate(false); }, 15 * 60e3);
+  }
+  function updHome() {
+    const el = byId('upd-card'); if (!el) return;
+    el.innerHTML = UPD.state === 'native' ? `<section class="card" aria-label="تحديث التطبيق"><h3>إصدار جديد من تالين</h3>
+      <p>يوجد إصدار جديد من التطبيق يلزم تنزيله مرة واحدة، وبياناتك وسجلك محفوظة.</p>
+      <div class="row"><button type="button" class="primary" data-a="upd-apk">تنزيل الإصدار الجديد</button></div></section>` : '';
+  }
+  function updRender() {
+    const el = byId('upd-box'); if (!el) return;
+    const t = { busy: 'جارٍ البحث عن تحديث وتجهيزه…', ready: `التحديث ${ar(UPD.web)} جاهز.`, native: 'يوجد إصدار جديد من التطبيق يحتاج تنزيله.', none: 'التطبيق محدّث.', error: `تعذّر البحث عن تحديث: ${UPD.msg}` }[UPD.state] || '';
+    el.innerHTML = `<p>إصدار الواجهة: ${ar(WEB || 0)}${t ? ` — ${esc(t)}` : ''}</p>
+      <div class="row">${UPD.state === 'ready' ? '<button type="button" class="primary" data-a="upd-apply">تطبيق التحديث الآن</button>' : UPD.state === 'native' ? '<button type="button" class="primary" data-a="upd-apk">تنزيل الإصدار الجديد</button>' : `<button type="button" data-a="upd-check"${UPD.state === 'busy' ? ' disabled' : ''}>البحث عن تحديث</button>`}</div>`;
+  }
+  if (UP && UP.addListener) UP.addListener('progress', (e) => { const el = byId('upd-box'); if (el && UPD.state === 'busy') { const p = el.querySelector('p'); if (p) p.textContent = `جارٍ تجهيز التحديث: ${ar(e.done)} من ${ar(e.total)} ملف`; } });
+
   V.home = async function () {
     const due = dueList(); const last = DB.history[0]; const k = DB.streak;
     const totalAyat = Object.keys(DB.ayah).length;
@@ -494,13 +536,13 @@
         <div class="stat" role="listitem"><b>${ar(totalAyat)}</b><span>آية سمّعتها</span></div>
         <div class="stat" role="listitem"><b>${ar(avg)}٪</b><span>متوسط الإتقان</span></div>
       </div>
-      ${acctHome()}<div id="live-card"></div>${badgesHome()}
+      <div id="upd-card"></div>${acctHome()}<div id="live-card"></div>${badgesHome()}
       <section class="card"><h3>كيف أستعمل تالين؟</h3><ol>
         <li>من «سمّعني» اختر الرواية والسورة والآيات، أو فعّل «البدء من أي موضع».</li>
         <li>اضغط «اسمعني» واقرأ من حفظك بصوت واضح.</li>
         <li>عند الخطأ: يُكتب التصحيح، ويهتز الهاتف بنمط لكل نوع، ويُنطق الصواب أو تسمعه بصوت القارئ.</li>
         <li>إذا توقفت لقّنتك الكلمة التالية، ثم بداية الآية، ثم أسمعتك الآية كاملة.</li></ol></section>`;
-    liveCard();
+    liveCard(); updHome();
   };
   function surahOptions(sel) { return META.surahs.map((x) => `<option value="${x.n}"${x.n === +sel ? ' selected' : ''}>${ar(x.n)}. ${esc(x.name)}</option>`).join(''); }
   V.recite = async function () {
@@ -568,7 +610,9 @@
         <div class="row"><label><input type="checkbox" data-s="typeMode"${c.typeMode ? ' checked' : ''}> وضع التجربة بالكتابة (بدل الميكروفون)</label></div></section>
       ${acctSettings()}
       <section class="card"><h3>عن تالين</h3><p>تالين — منصة تسميع القرآن وتحفيظه. يعمل وحده بلا حساب، أو مربوطًا بحلقتك في مؤسستك فيصل إليك وردك ويصل تسميعك إلى محفّظك وولي أمرك.</p>
+        <div id="upd-box"></div>
         <p class="muted">النصوص والخطوط من مصاحف مجمع الملك فهد بالروايات، والتلاوات من everyayah.com وmp3quran.net وquran.com. التعرف على الكلام من خدمة جوجل في الهاتف، ويكشف أخطاء الكلمات لا أحكام التجويد.</p></section>`;
+    updRender();
   };
 
   // ------------------------------------------------------------------ الأحداث
@@ -586,6 +630,9 @@
       case 'do-assign': { const a = (DB.acct.assignments || []).find((x) => x.id === +d.id); if (a) { Object.assign(ST(), { riwaya: a.riwaya || 'hafs', surah: a.s, from: a.a1, to: a.a2, auto: false, mode: 'tasmee' }); R.nextAssignment = a.id; save(); await go('recite'); live(`ورد ${a.kind}: سورة ${a.surah} من ${ar(a.a1)} إلى ${ar(a.a2)}. اضغط «اسمعني»`); } break; }
       case 'acct-sync': await sync(false); await V[view](); break;
       case 'live-open': await go('live'); break;
+      case 'upd-check': await checkUpdate(true); break;
+      case 'upd-apply': if (R.active) await stopReciting(true); live('جارٍ تطبيق التحديث'); try { await UP.activate(); } catch (e2) { alertMsg(e2.message); } break;
+      case 'upd-apk': { const u = window.TALEEN_APK; try { if (UP) await UP.openUrl({ url: u }); else window.open(u, '_blank'); } catch { window.open(u, '_blank'); } live('فتحت صفحة تنزيل الإصدار الجديد'); break; }
       case 'live-req': {
         const A = DB.acct; const a = (A.assignments || []).find((x) => x.done == null); const c = ST();
         const body = a ? { s: a.s, a1: a.a1, a2: a.a2, riwaya: a.riwaya || 'hafs', assignment_id: a.id } : { s: +c.surah, a1: +c.from || 1, a2: +c.to || +c.from || 1, riwaya: c.riwaya };
@@ -640,8 +687,10 @@
     buildNav();
     try { await boot(); } catch (e) { $m.innerHTML = '<p>تعذّر تحميل المصحف.</p>'; return; }
     await go('home', null);
+    await bootUpdate();
     if (DB.acct) { await sync(true); if (view === 'home') await V.home(); }
-    document.addEventListener('resume', () => sync(true));
-    if (P.App) P.App.addListener('resume', () => sync(true));
+    const onResume = () => { sync(true); if (Date.now() - UPD.last > 6 * 3600e3) checkUpdate(false); };
+    document.addEventListener('resume', onResume);
+    if (P.App) P.App.addListener('resume', onResume);
   })();
 })();

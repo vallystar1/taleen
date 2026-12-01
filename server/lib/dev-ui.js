@@ -59,6 +59,7 @@ V['d-version'] = async function () {
   $m.innerHTML = `<h2>فحص الإصدار والملفات</h2>
     <section class="card"><h3>الإصدار</h3>
       <p>إصدار الكود: <strong dir="ltr">${esc(v.version)}</strong>${v.files_version && v.files_version !== v.version ? ` — <span class="badge bad">قائمة الملفات لإصدار ${esc(v.files_version)}</span>` : ''}${v.built ? ` — بُني ${esc(v.built)}` : ''}</p>
+      <p>تحديث التطبيق التلقائي: ${v.ota_web ? `واجهة رقم ${ar(v.ota_web)} (تحتاج إصدار أندرويد ${ar(v.ota_native)} أو أحدث)${v.ota_signed ? ' <span class="badge">موقّعة</span>' : ' <span class="badge bad">غير موقّعة</span>'}` : '<span class="badge bad">لا يوجد — ارفع حزمة التحديث المبنية على GitHub</span>'}</p>
       <p>مخطط قاعدة البيانات: ${ar(v.schema)} من ${ar(v.schema_code)} <span class="badge ${v.schema >= v.schema_code ? '' : 'bad'}">${v.schema >= v.schema_code ? 'محدّث' : 'يحتاج ترقية'}</span></p></section>
     <section class="card"><h3>البيئة</h3><table style="width:100%;border-collapse:collapse"><caption class="sr-only">فحص بيئة الاستضافة</caption>
       <thead><tr><th scope="col" style="text-align:right">البند</th><th scope="col" style="text-align:right">القيمة</th><th scope="col" style="text-align:right">الحالة</th></tr></thead>
