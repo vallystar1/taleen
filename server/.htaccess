@@ -1,5 +1,5 @@
 Options -Indexes
-DirectoryIndex index.php
+DirectoryIndex index.php index.html
 # تمرير ترويسة الدخول إلى PHP في الاستضافات المشتركة
 RewriteEngine On
 RewriteCond %{HTTP:Authorization} .
