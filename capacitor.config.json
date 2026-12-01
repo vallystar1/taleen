@@ -1,0 +1,6 @@
+{
+  "appId": "com.mohamedgamal.taleen",
+  "appName": "تالين",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}

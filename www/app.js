@@ -1,0 +1,647 @@
+'use strict';
+/* تالين — تطبيق الطالب (المرحلة الأولى): التسميع من الحفظ مع التصحيح المكتوب والاهتزاز والصوت،
+   بثماني روايات، والتلقين، و«اختبرني»، والمراجعة المتباعدة، وسجل الإتقان. */
+(function () {
+  const $m = document.getElementById('main');
+  const byId = (id) => document.getElementById(id);
+  const P = (window.Capacitor && window.Capacitor.Plugins) || {};
+  const NATIVE = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+  const AR = '٠١٢٣٤٥٦٧٨٩';
+  const ar = (n) => String(n).replace(/[0-9]/g, (d) => AR[d]);
+  const errN = (n) => (n === 1 ? 'خطأ واحد' : n === 2 ? 'خطآن' : n <= 10 ? `${ar(n)} أخطاء` : `${ar(n)} خطأ`);
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const live = (t) => { const el = byId('live'); el.textContent = ''; setTimeout(() => { el.textContent = t; }, 30); };
+  const alertMsg = (t) => { const el = byId('alert'); el.textContent = ''; setTimeout(() => { el.textContent = t; }, 30); };
+  const E = window.TEngine;
+
+  // ------------------------------------------------------------------ الحفظ
+  const KEY = 'taleen.v1';
+  const DEF = { riwaya: 'hafs', level: 'mid', voice: 'tts', vibrate: true, rate: 1, hintSec: 7, showText: false, reciter: 'Husary_128kbps', lang: 'ar-SA', typeMode: !NATIVE, surah: 1, from: 1, to: 7, mode: 'tasmee', auto: false };
+  let DB = { settings: { ...DEF }, history: [], ayah: {}, streak: { last: '', days: 0 }, acct: null };
+  try { const s = JSON.parse(localStorage.getItem(KEY) || 'null'); if (s) DB = { ...DB, ...s, settings: { ...DEF, ...(s.settings || {}) } }; } catch { /* جديد */ }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(DB)); } catch { /* ممتلئ */ } };
+  const ST = () => DB.settings;
+
+  // ------------------------------------------------------------------ البيانات
+  const RW = { hafs: 'حفص عن عاصم', shouba: 'شعبة عن عاصم', qaloon: 'قالون عن نافع', warsh: 'ورش عن نافع', bazzi: 'البزي عن ابن كثير', qumbul: 'قنبل عن ابن كثير', doori: 'الدوري عن أبي عمرو', soosi: 'السوسي عن أبي عمرو' };
+  const cache = {};
+  async function json(p) { if (!cache[p]) cache[p] = fetch(p).then((r) => r.json()); return cache[p]; }
+  let META = null, HAFS = null, INDEX = null, VAR = null;
+  async function boot() {
+    META = await json('data/meta.json'); HAFS = await json('data/hafs.json');
+    setTimeout(async () => {
+      const all = [];
+      for (let s = 1; s <= 114; s++) HAFS[s].forEach((x, i) => x[1].split(/\s+/).forEach((w) => all.push({ s, a: i + 1, n: E.norm(w) })));
+      INDEX = E.buildIndex(all); VAR = await json('data/variants.json');
+    }, 50);
+  }
+  const sname = (s) => (META.surahs[s - 1] || {}).name || '';
+  async function ayahsOf(r, s) {
+    if (r === 'hafs') return HAFS[s].map((x) => ({ u: x[0], m: x[1] }));
+    const d = await json(`data/${r}.json`); return (d[s] || []).map((t) => ({ u: t, m: t }));
+  }
+  async function wordsFor(r, s, a1, a2) {
+    const A = await ayahsOf(r, s); const out = [];
+    for (let a = a1; a <= Math.min(a2, A.length); a++) A[a - 1].m.split(/\s+/).filter(Boolean).forEach((w, k) => { const n = E.norm(w); if (n) out.push({ s, a, k, w, n }); });
+    return out;
+  }
+
+  // ------------------------------------------------------------------ الأيقونات
+  const IC = {
+    home: 'M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z',
+    mic: 'M12 3a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3M8 21h8',
+    review: 'M20 11a8 8 0 0 0-14.5-4.5M4 4v3h3M4 13a8 8 0 0 0 14.5 4.5M20 20v-3h-3',
+    chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+    settings: 'M12 9a3 3 0 1 1 0 6 3 3 0 0 1 0-6zM4 12h2M18 12h2M12 4v2M12 18v2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4',
+    stop: 'M7 7h10v10H7z',
+  };
+  const icon = (k) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${IC[k]}"/></svg>`;
+
+  // ------------------------------------------------------------------ التنقل
+  const NAV = [['home', 'الرئيسية', 'home'], ['recite', 'سمّعني', 'mic'], ['review', 'المراجعة', 'review'], ['progress', 'سجلّي', 'chart'], ['settings', 'الإعدادات', 'settings']];
+  const V = {};
+  let view = 'home';
+  async function go(v, focus) {
+    if (view === 'recite' && v !== 'recite' && R.active) await stopReciting(true);
+    view = v;
+    document.querySelectorAll('#bnav button').forEach((b) => b.setAttribute('aria-current', b.dataset.v === v ? 'page' : 'false'));
+    await V[v]();
+    const h = focus ? byId(focus) : $m.querySelector('h2');
+    if (h) { h.tabIndex = -1; h.focus(); }
+    window.scrollTo(0, 0);
+  }
+  function buildNav() {
+    byId('bnav').innerHTML = NAV.map(([v, l, i]) => `<button type="button" data-v="${v}" aria-current="false">${icon(i)}<span>${l}</span></button>`).join('');
+    byId('bnav').addEventListener('click', (e) => { const b = e.target.closest('[data-v]'); if (b) go(b.dataset.v); });
+  }
+
+  // ------------------------------------------------------------------ الإحصاء والمراجعة المتباعدة
+  const DAY = 864e5;
+  // التاريخ بتوقيت الهاتف لا بتوقيت جرينتش، حتى لا يبدأ اليوم الجديد الساعة الثانية فجرًا
+  const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const today = () => ymd(new Date());
+  function touchStreak() {
+    const t = today(); const k = DB.streak;
+    if (k.last === t) return;
+    const yd = new Date(); yd.setDate(yd.getDate() - 1); const y = ymd(yd);
+    k.days = k.last === y ? k.days + 1 : 1; k.last = t;
+  }
+  function recordAyah(s, a, hadError) {
+    const k = `${s}:${a}`; const x = DB.ayah[k] || { ok: 0, e: 0, iv: 0, next: 0, last: 0 };
+    if (hadError) { x.e++; x.iv = 1; } else { x.ok++; x.iv = x.iv ? Math.min(120, Math.round(x.iv * 2.3)) : 2; }
+    x.last = Date.now(); x.next = Date.now() + x.iv * DAY; DB.ayah[k] = x;
+  }
+  function dueList() {
+    const now = Date.now();
+    return Object.entries(DB.ayah).filter(([, x]) => x.next <= now).map(([k, x]) => { const [s, a] = k.split(':').map(Number); return { s, a, x }; }).sort((p, q) => p.s - q.s || p.a - q.a);
+  }
+  function weakList(n) {
+    return Object.entries(DB.ayah).filter(([, x]) => x.e > 0).map(([k, x]) => { const [s, a] = k.split(':').map(Number); return { s, a, x, r: x.e / (x.e + x.ok) }; })
+      .sort((p, q) => q.r - p.r || q.x.e - p.x.e).slice(0, n || 20);
+  }
+  function mastery(s) {
+    const tot = META.surahs[s - 1].ayahs; let good = 0, seen = 0;
+    for (let a = 1; a <= tot; a++) { const x = DB.ayah[`${s}:${a}`]; if (x) { seen++; if (x.ok > 0 && (x.e === 0 || x.ok >= x.e * 2)) good++; } }
+    return { tot, seen, good, pct: Math.round(100 * good / tot) };
+  }
+
+  // ------------------------------------------------------------------ الصوت: النطق، وتلاوة القارئ، والاهتزاز
+  let speaking = false;
+  async function say(text) {
+    if (ST().voice === 'off' || !text) return;
+    speaking = true;
+    try {
+      if (P.TextToSpeech) await P.TextToSpeech.speak({ text, lang: 'ar-SA', rate: +ST().rate || 1, pitch: 1, volume: 1, category: 'playback' });
+      else if (window.speechSynthesis) await new Promise((res) => { const u = new SpeechSynthesisUtterance(text); u.lang = 'ar-SA'; u.rate = +ST().rate || 1; u.onend = res; u.onerror = res; speechSynthesis.speak(u); setTimeout(res, 8000); });
+    } catch { /* لا صوت */ }
+    speaking = false;
+  }
+  const pad3 = (n) => String(n).padStart(3, '0');
+  const RREC = { qaloon: [270, 'mahmoud-husary/r5'], warsh: [120, 'mahmoud-husary/r3'], bazzi: [296, 'okasha-kameny/r2'], doori: [269, 'mahmoud-husary/r4'], soosi: [65, 'abdulrasheed-sufi/r2'], shouba: [305, 'ali-hudhaifi/r3'] };
+  async function timings(id, s) {
+    const k = `taleen.t.${id}.${s}`;
+    try { const c = localStorage.getItem(k); if (c) return JSON.parse(c); } catch { /* */ }
+    const r = await fetch(`https://mp3quran.net/api/v3/ayat_timing?surah=${s}&read=${id}`); const t = await r.json();
+    const out = (Array.isArray(t) ? t : []).map((x) => [+x.ayah, +x.start_time, +x.end_time]);
+    try { localStorage.setItem(k, JSON.stringify(out)); } catch { /* */ }
+    return out;
+  }
+  function playUrl(src, from, to) {
+    return new Promise((res) => {
+      const au = new Audio(src); let done = false; const end = () => { if (!done) { done = true; au.pause(); res(); } };
+      au.addEventListener('loadedmetadata', () => { if (from) au.currentTime = from; au.play().catch(end); }, { once: true });
+      au.addEventListener('timeupdate', () => { if (to && au.currentTime >= to) end(); });
+      au.addEventListener('ended', end); au.addEventListener('error', end);
+      setTimeout(end, 60000);
+    });
+  }
+  async function playAyah(r, s, a) {
+    speaking = true;
+    try {
+      if (r === 'hafs') await playUrl(`https://everyayah.com/data/${ST().reciter}/${pad3(s)}${pad3(a)}.mp3`);
+      else if (RREC[r]) {
+        const T = await timings(RREC[r][0], s); const x = T.find((t) => t[0] === a);
+        if (x) await playUrl(`https://cdn.mp3quran.net/audio/${RREC[r][1]}/${pad3(s)}.mp3`, x[1] / 1000, x[2] / 1000);
+        else await say(ayahText(s, a));
+      } else await say(ayahText(s, a));
+    } catch { await say(ayahText(s, a)); }
+    speaking = false;
+  }
+  async function playWord(wd) {
+    // تلاوة الكلمة منفردة (رواية حفص) من ملفات quran.com، وإن تعذّر فبالنطق
+    if (ST().riwaya === 'hafs' && wd) {
+      const u = HAFS[wd.s][wd.a - 1][0].split(/\s+/).filter((x) => E.norm(x));
+      const m = HAFS[wd.s][wd.a - 1][1].split(/\s+/).filter(Boolean);
+      if (u.length === m.length) { speaking = true; await playUrl(`https://audio.qurancdn.com/wbw/${pad3(wd.s)}_${pad3(wd.a)}_${pad3(wd.k + 1)}.mp3`); speaking = false; return; }
+    }
+    await say(wd ? wd.w : '');
+  }
+  const VIB = { sub: [90], miss: [90, 90, 90], jump: [350], similar: [60, 60, 60, 60, 220], variant: [160, 80, 160], add: [40], unclear: [220, 120, 220], done: [100, 60, 100, 60, 300], located: [40, 40, 40] };
+  // على الهاتف نستعمل إضافة الاهتزاز في التطبيق (واجهة المتصفح لا تعمل داخل أندرويد)، ونعيد النمط نبضةً نبضة
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let vibSeq = 0;
+  async function vibrate(t) {
+    if (!ST().vibrate || !VIB[t]) return;
+    const pat = VIB[t]; const my = ++vibSeq;
+    try {
+      if (NATIVE && P.Haptics) {
+        for (let i = 0; i < pat.length; i += 2) {
+          if (my !== vibSeq) return; // نمط أحدث بدأ
+          await P.Haptics.vibrate({ duration: pat[i] });
+          await sleep(pat[i] + (pat[i + 1] || 0));
+        }
+      } else if (navigator.vibrate) navigator.vibrate(pat);
+    } catch { /* لا اهتزاز */ }
+  }
+
+  // ------------------------------------------------------------------ جلسة التسميع
+  const R = { active: false, sess: null, words: [], seg: { text: '', done: 0 }, startT: 0, lastProgress: 0, hint: 0, log: [], restartT: null, hintT: null, cfg: null, typed: '' };
+  let curAyahText = {};
+  function ayahText(s, a) { return (curAyahText[`${s}:${a}`] || {}).m || ''; }
+  const wordAt = (i) => R.words[i];
+  function describe(ev) {
+    const W = R.words; const w = W[ev.i];
+    const where = w ? `الآية ${ar(w.a)}` : '';
+    switch (ev.type) {
+      case 'sub': return { cls: '', k: 'إبدال', html: `قلتَ «${esc(ev.said)}»، والصواب: <span class="w">${esc(w.w)}</span> — ${where}`, speak: `خطأ. الصواب: ${w.w}` };
+      case 'miss': return { cls: '', k: 'نقص', html: `نسيتَ كلمة: <span class="w">${esc(w.w)}</span> — ${where}`, speak: `نسيت: ${w.w}` };
+      case 'add': return { cls: 'warn', k: 'زيادة', html: `زدتَ «${esc(ev.said)}» — ${where}`, speak: `زيادة: ${ev.said}` };
+      case 'jump': { const a1 = W[ev.from].a, a2 = W[ev.to].a; return { cls: '', k: 'قفز', html: a2 > a1 ? `قفزتَ من الآية ${ar(a1)} إلى الآية ${ar(a2)}${a2 - a1 > 1 ? `، ففاتتك ${a2 - a1 === 2 ? 'الآية ' + ar(a1 + 1) : 'الآيات من ' + ar(a1 + 1) + ' إلى ' + ar(a2 - 1)}` : '، وفاتك آخر الآية ' + ar(a1)}` : `رجعتَ إلى الآية ${ar(a2)}`, speak: a2 > a1 ? `قفزت. ${a2 - a1 > 1 ? 'فاتتك الآية ' + (a1 + 1) : 'فاتك آخر الآية'}` : 'رجعت' }; }
+      case 'similar': return { cls: 'warn', k: 'متشابه', html: `انتقلتَ إلى آية متشابهة من سورة ${esc(sname(ev.at.s))} الآية ${ar(ev.at.a)}. أنت في ${esc(sname(w ? w.s : ev.at.s))} ${where}`, speak: `انتبه. هذه من سورة ${sname(ev.at.s)}، الآية ${ev.at.a}. أنت في ${where}` };
+      case 'variant': return { cls: 'warn', k: 'رواية أخرى', html: `قرأتَ «${esc(ev.said)}» كرواية ${esc(RW[ev.r] || ev.r)}، وأنت تسمّع برواية ${esc(RW[ST().riwaya])}: <span class="w">${esc(w.w)}</span>`, speak: `هذه قراءة ${(RW[ev.r] || '').split(' عن ')[0]}. وأنت تسمّع برواية ${RW[ST().riwaya].split(' عن ')[0]}` };
+      case 'unclear': { const nx = W.slice(ev.i, ev.i + 3).map((x) => x.w).join(' '); return { cls: 'warn', k: 'لم أتبيّن', html: `لم أتبيّن ما قرأت. أكمل من: <span class="w">${esc(nx)}</span>`, speak: `لم أتبين. أكمل من: ${nx}` }; }
+      case 'located': return { cls: 'info', k: 'بدأتَ من', html: `سورة ${esc(sname(w.s))}، الآية ${ar(w.a)}`, speak: '' };
+      default: return null;
+    }
+  }
+  async function handleEvents(evs) {
+    for (const ev of evs) {
+      if (ev.type === 'ok') { R.lastProgress = Date.now(); R.hint = 0; updatePos(); continue; }
+      if (ev.type === 'done') { vibrate('done'); await finish(); return; }
+      const d = describe(ev); if (!d) continue;
+      R.log.push({ ev, d });
+      const li = document.createElement('li'); li.className = d.cls; li.innerHTML = `<span class="k">${d.k}:</span> ${d.html}`;
+      const log = byId('rlog'); if (log) log.prepend(li);
+      vibrate(ev.type); live(`${d.k}. ${li.textContent.replace(/^[^:]+:\s*/, '')}`);
+      if (d.speak && ST().voice !== 'off') {
+        await pauseListen();
+        if (ST().voice === 'word' && (ev.type === 'sub' || ev.type === 'miss')) { await say(ev.type === 'sub' ? 'خطأ' : 'نسيت'); await playWord(wordAt(ev.i)); }
+        else if (ST().voice === 'ayah' && (ev.type === 'sub' || ev.type === 'miss')) { await say(ev.type === 'sub' ? 'خطأ، استمع' : 'نسيت، استمع'); const w = wordAt(ev.i); await playAyah(ST().riwaya, w.s, w.a); }
+        else await say(d.speak);
+        resumeListen();
+      }
+      if (ev.type === 'located') updatePos();
+    }
+  }
+  function updatePos() {
+    const el = byId('rpos'); if (!el || !R.sess) return;
+    const p = Math.min(R.sess.p, R.words.length - 1); const w = R.words[p];
+    if (!R.sess.started) { el.textContent = 'ابدأ القراءة من أي موضع في السورة'; return; }
+    el.textContent = `سورة ${sname(w.s)} — الآية ${ar(w.a)}`;
+    const pr = byId('rprog'); if (pr) pr.style.width = `${Math.round(100 * R.sess.p / R.words.length)}%`;
+    const at = byId('rayah'); if (at && ST().showText) at.textContent = (curAyahText[`${w.s}:${w.a}`] || {}).u || '';
+  }
+
+  // التعرف على الكلام: نعيد التشغيل كلما توقف، ونأخذ الكلمات المؤكدة فقط
+  const SR = P.SpeechRecognition;
+  let listening = false, srReady = false;
+  async function initSR() {
+    if (!SR || srReady) return !!SR;
+    try {
+      const av = await SR.available(); if (!av.available) { alertMsg('التعرف على الكلام غير متاح في هذا الهاتف. ثبّت تطبيق «جوجل» أو فعّل الإدخال الصوتي.'); return false; }
+      const p = await SR.requestPermissions(); if (p.speechRecognition && p.speechRecognition !== 'granted') { alertMsg('لم يُسمح باستعمال الميكروفون. اسمح به من إعدادات الهاتف.'); return false; }
+      SR.addListener('partialResults', (d) => onText((d.matches || [])[0] || '', false));
+      SR.addListener('listeningState', (d) => { if (d.status === 'stopped') { listening = false; clearTimeout(R.restartT); R.restartT = setTimeout(() => { onText(R.seg.text, true); beginListen(); }, 650); } });
+      srReady = true; return true;
+    } catch (e) { alertMsg('تعذّر تشغيل الميكروفون: ' + e.message); return false; }
+  }
+  function beginListen() {
+    if (!R.active || speaking || listening || !SR) return;
+    R.seg = { text: '', done: 0 }; listening = true;
+    SR.start({ language: ST().lang || 'ar-SA', maxResults: 1, partialResults: true, popup: false }).catch(() => { listening = false; if (R.active && !speaking) setTimeout(beginListen, 400); });
+  }
+  async function pauseListen() { if (SR && listening) { onText(R.seg.text, true); try { await SR.stop(); } catch { /* */ } listening = false; } clearTimeout(R.restartT); }
+  function resumeListen() { R.lastProgress = Date.now(); if (R.active) setTimeout(beginListen, 250); }
+  function onText(text, final) {
+    if (!R.active) return;
+    R.seg.text = text || R.seg.text;
+    const words = (R.seg.text || '').split(/\s+/).filter(Boolean);
+    const upto = final ? words.length : Math.max(0, words.length - 1);
+    const evs = [];
+    for (let i = R.seg.done; i < upto; i++) evs.push(...R.sess.feedWord(words[i]));
+    R.seg.done = Math.max(R.seg.done, upto);
+    if (final) { evs.push(...R.sess.flush()); R.seg = { text: '', done: 0 }; }
+    if (evs.length) handleEvents(evs);
+  }
+  // التلقين عند التوقف
+  function hintTick() {
+    if (!R.active || speaking || !R.sess || !R.sess.started || !+ST().hintSec) return;
+    if (Date.now() - R.lastProgress < ST().hintSec * 1000) return;
+    R.lastProgress = Date.now(); R.hint++;
+    const p = R.sess.p; const W = R.words; if (!W[p]) return;
+    (async () => {
+      await pauseListen();
+      if (R.hint === 1) { live('تلقين: الكلمة التالية'); await say(W[p].w); }
+      else if (R.hint === 2) { const t = W.slice(p, p + 4).map((x) => x.w).join(' '); live('تلقين: ' + t); await say(t); }
+      else { live('أستمع معك إلى الآية'); await playAyah(ST().riwaya, W[p].s, W[p].a); R.hint = 0; }
+      resumeListen();
+    })();
+  }
+
+  async function startReciting() {
+    const c = ST(); const s = +c.surah;
+    const A = await ayahsOf(c.riwaya, s); curAyahText = {};
+    A.forEach((x, i) => { curAyahText[`${s}:${i + 1}`] = x; });
+    let from = Math.max(1, Math.min(+c.from || 1, A.length)), to = Math.max(from, Math.min(+c.to || A.length, A.length));
+    let pre = null;
+    if (c.mode === 'test') {
+      const a = from + Math.floor(Math.random() * (to - from + 1));
+      pre = { a, words: A[a - 1].m.split(/\s+/).slice(0, 3) }; from = a; to = Math.min(A.length, a + 1);
+    } else if (c.mode === 'next') {
+      // نُسمعه آية ويقرأ التي بعدها، فلا بد أن تكون للآية المسموعة آية بعدها
+      if (A.length < 2) { alertMsg('هذه السورة آية واحدة، فاختر «تسميع من حفظي»'); return; }
+      const lo = Math.min(from, A.length - 1), hi = Math.max(lo, Math.min(to, A.length) - 1);
+      const a = lo + Math.floor(Math.random() * (hi - lo + 1));
+      pre = { a, full: true }; from = a + 1; to = Math.min(A.length, from + 1);
+    }
+    R.words = await wordsFor(c.riwaya, s, c.auto && c.mode === 'tasmee' ? 1 : from, c.auto && c.mode === 'tasmee' ? A.length : to);
+    const variants = (ss, aa) => (c.riwaya === 'hafs' && VAR && VAR[ss] && VAR[ss][aa] ? VAR[ss][aa].map(([r, w]) => ({ r, w, n: E.norm(w) })) : []);
+    const locate = (k) => (INDEX ? INDEX.get(k) || [] : []);
+    R.sess = new E.Session(R.words, { level: c.level, locate, variants, autoStart: c.auto && c.mode === 'tasmee' });
+    R.cfg = { riwaya: c.riwaya, s, from, to, mode: c.mode, assignment: R.nextAssignment || null }; R.nextAssignment = null;
+    R.log = []; R.active = true; R.startT = Date.now(); R.lastProgress = Date.now(); R.hint = 0;
+    byId('rlog').innerHTML = ''; byId('mic').setAttribute('aria-pressed', 'true'); byId('mic').querySelector('span').textContent = 'إيقاف';
+    updatePos();
+    if (pre) {
+      if (pre.full) { live(`استمع إلى الآية ${ar(pre.a)} ثم اقرأ ما بعدها`); await playAyah(c.riwaya, s, pre.a); }
+      else {
+        live('أكمل الآية'); await say(pre.words.join(' '));
+        // الكلمات التي قالها التطبيق تُحسب مقروءة
+        pre.words.forEach((w) => R.sess.feedWord(w));
+      }
+    } else live(c.auto ? 'أنا أسمعك. ابدأ من أي آية في السورة' : `أنا أسمعك. ابدأ من الآية ${ar(from)}`);
+    clearInterval(R.hintT); R.hintT = setInterval(hintTick, 1000);
+    if (NATIVE && SR) { if (!(await initSR())) { R.active = false; resetMic(); return; } beginListen(); }
+  }
+  function resetMic() { const m = byId('mic'); if (m) { m.setAttribute('aria-pressed', 'false'); m.querySelector('span').textContent = 'اسمعني'; } }
+  async function stopReciting(silent) {
+    if (!R.active) return;
+    await pauseListen();
+    if (R.seg.text) onText(R.seg.text, true);
+    R.active = false; clearInterval(R.hintT); resetMic();
+    if (!silent) await finish();
+  }
+  async function finish() {
+    if (R.active) { R.active = false; clearInterval(R.hintT); try { await pauseListen(); } catch { /* */ } }
+    const S = R.sess; if (!S || !S.started) { resetMic(); live('لم يبدأ التسميع'); return; }
+    const sc = S.score(); const dur = Math.round((Date.now() - R.startT) / 1000);
+    const errAyat = new Set(R.log.filter((x) => !['located', 'add'].includes(x.ev.type)).map((x) => (R.words[x.ev.i] || R.words[x.ev.from] || {}).a).filter(Boolean));
+    const a1 = R.words[S.startAt || 0].a, a2 = R.words[Math.max(0, S.lastOk)].a;
+    for (let a = a1; a <= a2; a++) recordAyah(R.cfg.s, a, errAyat.has(a));
+    touchStreak();
+    const rec = { t: Date.now(), r: R.cfg.riwaya, s: R.cfg.s, a1, a2, mode: R.cfg.mode, pct: sc.pct, grade: sc.grade, errs: sc.errs, words: sc.covered, dur, log: R.log.map((x) => ({ k: x.d.k, h: x.d.html, cls: x.d.cls, a: (R.words[x.ev.i] || R.words[x.ev.from] || {}).a || 0 })) };
+    rec.cid = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`; rec.assignment_id = R.cfg.assignment; rec.full = !!S.done;
+    DB.history.unshift(rec); DB.history = DB.history.slice(0, 300);
+    if (DB.acct) { DB.acct.pending = (DB.acct.pending || []).concat([rec]).slice(-200); }
+    save(); if (DB.acct) sync(true);
+    R.last = rec; resetMic();
+    await say(`انتهى التسميع. ${sc.grade}. ${sc.errs ? 'عدد الأخطاء ' + sc.errs : 'بلا أخطاء'}`);
+    await go('report');
+  }
+
+  // ------------------------------------------------------------------ حساب المؤسسة: الدخول والمزامنة والأوراد
+  const apiUrl = (srv) => { let u = String(srv || '').trim().replace(/\s+/g, ''); if (!u) return ''; if (!/^https?:\/\//.test(u)) u = 'https://' + u; u = u.replace(/\/(api\.php.*|panel\/?.*)?$/, ''); return u + '/api.php'; };
+  async function apiCall(r, data, srv, token) {
+    const res = await fetch(`${apiUrl(srv)}?r=${r}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(data || {}) });
+    let j; try { j = await res.json(); } catch { throw new Error('العنوان لا يرد كمنصة تالين. تأكد منه.'); }
+    if (res.status === 401 && token && DB.acct) { DB.acct = null; save(); }
+    if (!j.ok) throw new Error(j.error || 'خطأ');
+    return j;
+  }
+  let syncing = false;
+  async function sync(quiet) {
+    const A = DB.acct; if (!A || syncing) return;
+    syncing = true;
+    try {
+      const send = (A.pending || []).slice(0, 50).map((x) => ({ cid: x.cid, t: x.t, r: x.r, s: x.s, a1: x.a1, a2: x.a2, mode: x.mode, pct: x.pct, grade: x.grade, errs: x.errs, words: x.words, dur: x.dur, assignment_id: x.assignment_id, full: !!x.full, log: x.log }));
+      const j = await apiCall('stu.sync', { sessions: send }, A.server, A.token);
+      if (!DB.acct) return;
+      A.pending = (A.pending || []).slice(send.length);
+      A.assignments = j.assignments || []; A.active = j.active; A.reason = j.reason; A.badges = j.badges || []; A.rank = j.halaqa_rank || null; A.last = Date.now(); save();
+      const msgs = (j.notices || []).map((n) => n.text);
+      if (j.done && j.done.length) msgs.unshift('أحسنت! أُنجز الورد ووصل إلى محفّظك.');
+      if (!j.active && send.length) msgs.unshift('لم يُرفع التسميع: ' + (j.reason || 'اشتراك المؤسسة غير فعّال'));
+      if (msgs.length) { alertMsg(msgs.join('. ')); if (!quiet) await say(msgs[0]); }
+      else if (!quiet) live(send.length ? `رُفع ${ar(send.length)} تسميع إلى محفّظك` : 'تمت المزامنة');
+    } catch (e) { if (!quiet) alertMsg('تعذّرت المزامنة: ' + e.message + '. سيُرفع التسميع لاحقًا.'); }
+    finally { syncing = false; }
+  }
+  async function acctLogin() {
+    const srv = byId('ac-srv').value, phone = byId('ac-ph').value, pass = byId('ac-pw').value;
+    if (!srv || !phone || !pass) { alertMsg('اكتب عنوان المنصة واسم الدخول وكلمة المرور'); return; }
+    try {
+      const j = await apiCall('auth.login', { phone, pass }, srv);
+      if (j.user.role !== 'student') { alertMsg(`هذا حساب ${j.user.role_name}. يُستعمل من لوحة الويب، وتطبيق الهاتف للطلاب.`); return; }
+      const me = await apiCall('auth.me', {}, srv, j.token);
+      DB.acct = { server: srv, token: j.token, user: j.user, inst: me.inst && me.inst.name, halaqa: me.halaqa, pending: [], assignments: [] };
+      save(); await sync(true); await V.settings(); const h = byId('acct-h'); if (h) { h.tabIndex = -1; h.focus(); }
+      alertMsg(`مرحبًا ${j.user.name}. ارتبطتَ بـ ${DB.acct.inst || 'مؤسستك'}${me.halaqa ? '، حلقة ' + me.halaqa.name : ''}.`);
+    } catch (e) { alertMsg('تعذّر الدخول: ' + e.message); }
+  }
+  function acctHome() {
+    const A = DB.acct; if (!A) return '';
+    const L = (A.assignments || []).filter((a) => a.done == null);
+    return `<section class="card" aria-label="أورادي"><h3>أورادي من ${esc(A.halaqa ? A.halaqa.teacher || 'محفّظي' : 'محفّظي')}</h3>
+      ${A.active === false ? `<p class="muted">${esc(A.reason || 'اشتراك المؤسسة غير فعّال')}</p>` : ''}
+      ${L.length ? `<ul class="mastery">${L.map((a) => `<li><span>${esc(a.kind)}: سورة ${esc(a.surah)} من ${ar(a.a1)} إلى ${ar(a.a2)}${a.riwaya && a.riwaya !== 'hafs' ? ' — ' + esc(RW[a.riwaya] || '') : ''}${a.due ? ' — قبل ' + new Date(a.due * 1000).toLocaleDateString('ar-EG', { day: 'numeric', month: 'long' }) : ''}${a.note ? ' — ' + esc(a.note) : ''}</span> <button type="button" data-a="do-assign" data-id="${a.id}">سمّعه</button></li>`).join('')}</ul>` : '<p>لا أوراد جديدة. راجِع محفوظك.</p>'}
+      ${(A.pending || []).length ? `<p class="muted">${ar(A.pending.length)} تسميع لم يُرفع بعد.</p>` : ''}
+      <div class="row"><button type="button" data-a="acct-sync">مزامنة الآن</button></div></section>`;
+  }
+  function acctSettings() {
+    const A = DB.acct;
+    if (A) return `<section class="card"><h3 id="acct-h">حسابي في المؤسسة</h3><p>${esc(A.user.name)} — ${esc(A.inst || '')}${A.halaqa ? '، ' + esc(A.halaqa.name) : ''}</p>
+      <p class="muted">آخر مزامنة: ${A.last ? new Date(A.last).toLocaleString('ar-EG') : 'لم تتم'}.</p>
+      <div class="row"><button type="button" data-a="acct-sync">مزامنة الآن</button> <button type="button" data-a="acct-out">خروج من الحساب</button></div></section>`;
+    return `<section class="card"><h3 id="acct-h">الارتباط بحلقتي</h3><p class="muted">إن كنت في كُتّاب أو مؤسسة تستعمل تالين فادخل بالبيانات التي أعطاك إياها محفّظك، ليصلك وردك ويصل تسميعك إليه. وإلا فالتطبيق يعمل كاملًا بلا حساب.</p>
+      <form data-f="acct"><div class="row"><label for="ac-srv">عنوان المنصة</label><input id="ac-srv" type="text" dir="ltr" value="${esc(window.TALEEN_SERVER || '')}" placeholder="example.com/taleen/server"></div>
+      <div class="row"><label for="ac-ph">اسم الدخول</label><input id="ac-ph" type="text" dir="ltr" autocomplete="username"></div>
+      <div class="row"><label for="ac-pw">كلمة المرور</label><input id="ac-pw" type="password" dir="ltr" autocomplete="current-password"></div>
+      <div class="row"><button type="submit" class="primary">دخول</button></div></form></section>`;
+  }
+
+  // ------------------------------------------------------------------ 2.3.0: الأوسمة وتحدي الحلقة في الرئيسية
+  function badgesHome() {
+    const A = DB.acct; if (!A) return '';
+    const B = A.badges || []; const rk = A.rank;
+    if (!B.length && !rk) return '';
+    return `<section class="card" aria-label="أوسمتي وحلقتي">
+      ${rk ? `<h3>تحدي الحلقات هذا الأسبوع</h3><p><span class="rank">${ar(rk.rank)}</span> حلقتك «${esc(rk.name)}» في المركز ${ar(rk.rank)} من ${ar(rk.of)}.</p>` : ''}
+      ${B.length ? `<h3>أوسمتي (${ar(B.length)})</h3><ul class="badges">${B.map((b) => `<li class="got"><b>${esc(b.title)}</b><span>${esc(b.desc)}</span></li>`).join('')}</ul>` : ''}</section>`;
+  }
+
+  // ------------------------------------------------------------------ 2.3.0: التسميع المباشر (الطالب)
+  const AGORA_SDK = 'https://download.agora.io/sdk/release/AgoraRTC_N-4.24.8.js';
+  const LV = { timer: null, client: null, mic: null, id: 0, joined: false, marks: 0, hintSeq: 0, lastStatus: '' };
+  function loadScript(src) { return new Promise((res, rej) => { if (window.AgoraRTC) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('تعذّر تحميل المكالمة. تأكد من الإنترنت.')); document.head.appendChild(s); }); }
+  async function liveLeave() {
+    clearInterval(LV.timer); LV.timer = null;
+    try { if (LV.mic) LV.mic.close(); if (LV.client) await LV.client.leave(); } catch { /* */ }
+    LV.client = null; LV.mic = null; LV.joined = false;
+  }
+  async function liveJoin(id) {
+    const A = DB.acct; const j = await apiCall('live.join', { id }, A.server, A.token);
+    await loadScript(AGORA_SDK);
+    const c = window.AgoraRTC.createClient({ mode: 'rtc', codec: 'vp8' });
+    c.on('user-published', async (user, type) => { await c.subscribe(user, type); if (type === 'audio') user.audioTrack.play(); live('الشيخ معك الآن، ابدأ القراءة'); });
+    c.on('user-left', () => alertMsg('خرج الشيخ من المكالمة'));
+    await c.join(j.app_id, j.channel, j.token, j.uid);
+    LV.mic = await window.AgoraRTC.createMicrophoneAudioTrack();
+    await c.publish([LV.mic]);
+    LV.client = c; LV.joined = true;
+  }
+  // بطاقة الرئيسية: هل الشيخ متاح؟
+  async function liveCard() {
+    const A = DB.acct; const el = byId('live-card'); if (!A || !el) return;
+    try {
+      const j = await apiCall('live.status', {}, A.server, A.token);
+      if (!j.ready) { el.innerHTML = ''; return; }
+      if (j.session) { el.innerHTML = `<section class="card live-card"><h3>التسميع المباشر</h3><p>${j.session.status === 'active' ? 'جلستك مع الشيخ جارية الآن.' : `أنت في الانتظار، ترتيبك ${ar(j.position)}.`}</p><div class="row"><button type="button" class="primary" data-a="live-open">افتح الجلسة</button></div></section>`; return; }
+      el.innerHTML = `<section class="card live-card"><h3>التسميع المباشر مع ${esc(j.teacher || 'الشيخ')}</h3>
+        <p>${j.available ? '<span class="badge">متاح الآن</span> سمّع على شيخك بالصوت، وهو يصحّح لك مباشرة.' : '<span class="badge warn">غير متاح الآن</span> يظهر الزر حين يتيح الشيخ نفسه.'}</p>
+        ${j.available ? '<div class="row"><button type="button" class="primary" data-a="live-req">اطلب تسميعًا مباشرًا</button></div>' : ''}</section>`;
+    } catch { el.innerHTML = ''; }
+  }
+  V.live = async function () {
+    const A = DB.acct; if (!A) { await go('home'); return; }
+    let j; try { j = await apiCall('live.status', {}, A.server, A.token); } catch (e) { $m.innerHTML = `<h2>التسميع المباشر</h2><p>${esc(e.message)}</p>`; return; }
+    const x = j.session;
+    if (!x) { await liveLeave(); $m.innerHTML = `<h2>التسميع المباشر</h2><p>لا جلسة الآن.</p><div class="row"><button type="button" data-a="go-home">الرئيسية</button></div>`; return; }
+    LV.id = x.id;
+    $m.innerHTML = `<h2>التسميع المباشر</h2>
+      <section class="hero live-hero" aria-label="المكالمة"><p class="big">${esc(x.teacher)}</p>
+        <p id="lv-state" role="status">${x.status === 'waiting' ? `في الانتظار، ترتيبك ${ar(j.position)}. سيبدأ الشيخ معك حين يحين دورك.` : LV.joined ? 'أنت في المكالمة' : 'جارٍ الاتصال…'}</p>
+        <p class="pos">سورة ${esc(x.surah)} من ${ar(x.a1)} إلى ${ar(x.a2)}</p>
+        <div class="row">${x.status === 'active' ? '<button type="button" data-a="live-mute" aria-pressed="false">كتم صوتي</button>' : ''}<button type="button" class="danger" data-a="live-cancel">${x.status === 'waiting' ? 'إلغاء الطلب' : 'مغادرة'}</button></div></section>
+      <p id="lv-hint" class="card" role="alert" ${x.hint ? '' : 'hidden'}>${esc(x.hint)}</p>
+      <h3>تصحيح الشيخ</h3><ul id="lv-marks" class="log" aria-label="تصحيح الشيخ">${liveMarks(x.marks)}</ul>
+      <p class="muted">التصحيح الآلي متوقف أثناء المكالمة لأن الميكروفون مشغول بها، والشيخ يصحّح لك بنفسه وتظهر علاماته هنا فورًا.</p>`;
+    LV.marks = x.marks.length; LV.hintSeq = x.hint_seq; LV.lastStatus = x.status;
+    if (R.active) await stopReciting(true);
+    clearInterval(LV.timer); LV.timer = setInterval(liveTick, 2500);
+    if (x.status === 'active' && !LV.joined) { try { await liveJoin(x.id); const st = byId('lv-state'); if (st) st.textContent = 'أنت في المكالمة'; live('دخلت المكالمة'); } catch (e) { alertMsg('تعذّر الاتصال: ' + e.message); } }
+  };
+  const liveMarks = (M) => M.map((m) => `<li class="${['تنبيه', 'تردد', 'زيادة'].includes(m.k) ? 'warn' : ''}"><span class="k">${esc(m.k)}:</span> <span class="w">${esc(m.w)}</span> — الآية ${ar(m.a)}</li>`).reverse().join('') || '<li class="info">لا تصحيح بعد. بارك الله فيك.</li>';
+  async function liveTick() {
+    if (view !== 'live') { await liveLeave(); return; }
+    const A = DB.acct; if (!A || !LV.id) return;
+    try {
+      const j = await apiCall('live.poll', { id: LV.id }, A.server, A.token); const x = j.session;
+      if (x.status !== LV.lastStatus) {
+        LV.lastStatus = x.status;
+        if (x.status === 'active') { vibrate('located'); alertMsg('بدأ الشيخ الجلسة معك'); await V.live(); return; }
+        if (x.status === 'ended') {
+          await liveLeave(); vibrate('done');
+          const r = x.result || {}; await sync(true);
+          $m.innerHTML = `<h2>انتهى التسميع المباشر</h2><section class="card score"><div class="ring" style="--p:${r.pct || 0}" aria-hidden="true"><b>${ar(r.pct || 0)}٪</b></div><p><strong>${esc(r.grade || '')}</strong>${r.errs ? ' — ' + errN(+r.errs) : ''}</p>${r.note ? `<p>ملاحظة الشيخ: ${esc(r.note)}</p>` : ''}</section><div class="row"><button type="button" class="primary" data-a="go-home">الرئيسية</button></div>`;
+          const h = $m.querySelector('h2'); h.tabIndex = -1; h.focus(); await say(`انتهى التسميع المباشر. ${r.grade || ''}`); return;
+        }
+        if (x.status === 'cancel') { await liveLeave(); alertMsg('أُلغي الطلب'); await go('home'); return; }
+      }
+      if (x.marks.length !== LV.marks) {
+        const ul = byId('lv-marks'); if (ul) ul.innerHTML = liveMarks(x.marks);
+        if (x.marks.length > LV.marks) { const m = x.marks[x.marks.length - 1]; vibrate(m.k === 'نقص' ? 'miss' : m.k === 'تنبيه' ? 'unclear' : 'sub'); alertMsg(`${m.k}: ${m.w}، الآية ${m.a}`); }
+        LV.marks = x.marks.length;
+      }
+      if (x.hint_seq !== LV.hintSeq) { LV.hintSeq = x.hint_seq; const h = byId('lv-hint'); if (h) { h.hidden = false; h.textContent = x.hint; } vibrate('located'); }
+      if (x.status === 'waiting') { const st = byId('lv-state'); const s = await apiCall('live.status', {}, A.server, A.token).catch(() => null); if (st && s) st.textContent = `في الانتظار، ترتيبك ${ar(s.position)}. سيبدأ الشيخ معك حين يحين دورك.`; }
+    } catch { /* نحاول في الدورة التالية */ }
+  }
+
+  // ------------------------------------------------------------------ الشاشات
+  V.home = async function () {
+    const due = dueList(); const last = DB.history[0]; const k = DB.streak;
+    const totalAyat = Object.keys(DB.ayah).length;
+    const avg = DB.history.length ? Math.round(DB.history.slice(0, 20).reduce((p, x) => p + x.pct, 0) / Math.min(20, DB.history.length)) : 0;
+    $m.innerHTML = `<h2 class="sr-only">الرئيسية</h2>
+      <section class="hero" aria-label="اليوم">
+        <p>${due.length ? 'مراجعة اليوم' : 'ابدأ وِردك'}</p>
+        <p class="big">${due.length ? `${ar(due.length)} آية مستحقة` : 'رتّل، وأنا أسمعك'}</p>
+        <p>${last ? `آخر تسميع: سورة ${esc(sname(last.s))} من ${ar(last.a1)} إلى ${ar(last.a2)} — ${esc(last.grade)} (${ar(last.pct)}٪)` : 'اختر سورة واقرأ من حفظك، وسأصحح لك فورًا كتابةً واهتزازًا وصوتًا.'}</p>
+        <div class="row"><button type="button" class="primary" data-a="go-recite">${icon('mic')} سمّعني الآن</button>${due.length ? ` <button type="button" data-a="go-review">${icon('review')} ابدأ المراجعة</button>` : ''}</div>
+      </section>
+      <div class="stats" role="list">
+        <div class="stat" role="listitem"><b>${ar(k.days || 0)}</b><span>يومًا متتاليًا</span></div>
+        <div class="stat" role="listitem"><b>${ar(totalAyat)}</b><span>آية سمّعتها</span></div>
+        <div class="stat" role="listitem"><b>${ar(avg)}٪</b><span>متوسط الإتقان</span></div>
+      </div>
+      ${acctHome()}<div id="live-card"></div>${badgesHome()}
+      <section class="card"><h3>كيف أستعمل تالين؟</h3><ol>
+        <li>من «سمّعني» اختر الرواية والسورة والآيات، أو فعّل «البدء من أي موضع».</li>
+        <li>اضغط «اسمعني» واقرأ من حفظك بصوت واضح.</li>
+        <li>عند الخطأ: يُكتب التصحيح، ويهتز الهاتف بنمط لكل نوع، ويُنطق الصواب أو تسمعه بصوت القارئ.</li>
+        <li>إذا توقفت لقّنتك الكلمة التالية، ثم بداية الآية، ثم أسمعتك الآية كاملة.</li></ol></section>`;
+    liveCard();
+  };
+  function surahOptions(sel) { return META.surahs.map((x) => `<option value="${x.n}"${x.n === +sel ? ' selected' : ''}>${ar(x.n)}. ${esc(x.name)}</option>`).join(''); }
+  V.recite = async function () {
+    const c = ST(); const A = await ayahsOf(c.riwaya, c.surah); const n = A.length;
+    if (+c.to > n || +c.to < 1) c.to = n; if (+c.from > n) c.from = 1;
+    $m.innerHTML = `<h2>سمّعني</h2>
+      <section class="card" aria-label="إعداد التسميع">
+        <div class="row"><label for="f-r">الرواية</label><select id="f-r" data-s="riwaya">${Object.entries(RW).map(([k, v]) => `<option value="${k}"${c.riwaya === k ? ' selected' : ''}>${v}</option>`).join('')}</select></div>
+        <div class="row"><label for="f-s">السورة</label><select id="f-s" data-s="surah">${surahOptions(c.surah)}</select></div>
+        <div class="row"><label for="f-from">من الآية</label><input id="f-from" type="number" min="1" max="${n}" value="${c.from}" data-s="from" size="4"> <label for="f-to">إلى</label><input id="f-to" type="number" min="1" max="${n}" value="${c.to}" data-s="to" size="4"> <span class="muted">(عدد آياتها ${ar(n)} في هذه الرواية)</span></div>
+        <div class="row"><label for="f-m">الطريقة</label><select id="f-m" data-s="mode"><option value="tasmee"${c.mode === 'tasmee' ? ' selected' : ''}>تسميع من حفظي</option><option value="test"${c.mode === 'test' ? ' selected' : ''}>اختبرني: أقرأ بداية آية وأنت تكمل</option><option value="next"${c.mode === 'next' ? ' selected' : ''}>ما بعدها: أُسمعك آية وتقرأ التي بعدها</option></select></div>
+        <div class="row"><label><input type="checkbox" data-s="auto"${c.auto ? ' checked' : ''}> البدء من أي موضع في السورة (يعرف مكانك وحده)</label></div>
+        <div class="row"><label for="f-l">الدقة</label><select id="f-l" data-s="level"><option value="easy"${c.level === 'easy' ? ' selected' : ''}>مبتدئ — يتسامح في الصغائر</option><option value="mid"${c.level === 'mid' ? ' selected' : ''}>متوسط</option><option value="strict"${c.level === 'strict' ? ' selected' : ''}>إجازة — يحسب كل شيء</option></select></div>
+      </section>
+      <div class="mic-wrap"><button type="button" id="mic" class="mic" aria-pressed="false" data-a="mic">${icon('mic')}<span>اسمعني</span></button>
+        <p id="rpos" class="pos" aria-live="off"></p><div class="progress" style="width:100%" aria-hidden="true"><i id="rprog"></i></div></div>
+      ${c.showText ? '<p id="rayah" class="ayah" lang="ar"></p>' : ''}
+      ${c.typeMode ? `<form class="typebox" data-f="type"><label class="sr-only" for="f-type">اكتب ما تقرؤه</label><input id="f-type" type="text" placeholder="وضع التجربة: اكتب كلمات الآية ثم أرسل"><button type="submit">إرسال</button></form>` : ''}
+      <div class="row"><button type="button" data-a="hint">تلقين</button> <button type="button" data-a="listen-ayah">استمع للآية الحالية</button></div>
+      <h3>التصحيح</h3><ul id="rlog" class="log" aria-label="الأخطاء"></ul>`;
+  };
+  V.report = async function () {
+    const r = R.last || DB.history[0];
+    if (!r) { $m.innerHTML = '<h2>النتيجة</h2><p>لا يوجد تسميع بعد.</p>'; return; }
+    $m.innerHTML = `<h2>نتيجة التسميع</h2>
+      <section class="card score"><div class="ring" style="--p:${r.pct}" aria-hidden="true"><b>${ar(r.pct)}٪</b></div>
+        <p><strong>${esc(r.grade)}</strong> — ${r.errs ? errN(r.errs) : 'بلا أخطاء، بارك الله فيك'}</p>
+        <p class="muted">سورة ${esc(sname(r.s))} من الآية ${ar(r.a1)} إلى ${ar(r.a2)}، برواية ${esc(RW[r.r])}، ${ar(r.words)} كلمة في ${r.dur >= 60 ? ar(Math.floor(r.dur / 60)) + ' دقيقة و' : ''}${ar(r.dur % 60)} ثانية.</p></section>
+      ${r.log.length ? `<h3>المواضع</h3><ul class="log">${r.log.map((x) => `<li class="${x.cls}"><span class="k">${esc(x.k)}:</span> ${x.h}</li>`).join('')}</ul>` : ''}
+      <div class="row"><button type="button" class="primary" data-a="again">أعد التسميع</button>${r.errs ? ' <button type="button" data-a="fix">سمّع مواضع الخطأ فقط</button>' : ''} <button type="button" data-a="go-home">الرئيسية</button></div>`;
+  };
+  V.review = async function () {
+    const due = dueList(); const weak = weakList(15);
+    const groups = {}; due.forEach((x) => { (groups[x.s] = groups[x.s] || []).push(x.a); });
+    $m.innerHTML = `<h2>المراجعة</h2>
+      <p class="muted">يحسب تالين لكل آية سمّعتها موعد مراجعتها قبل أن تُنسى: الآية التي أخطأت فيها تعود غدًا، والمتقنة تتباعد مراجعتها.</p>
+      <h3>المستحق اليوم (${ar(due.length)} آية)</h3>
+      ${Object.keys(groups).length ? `<ul class="mastery">${Object.entries(groups).map(([s, L]) => `<li><span>سورة ${esc(sname(+s))}: ${ar(L.length)} آية (من ${ar(Math.min(...L))} إلى ${ar(Math.max(...L))})</span> <button type="button" data-a="rev" data-s="${s}" data-f="${Math.min(...L)}" data-t="${Math.max(...L)}">راجِعها</button></li>`).join('')}</ul>` : '<p>لا شيء مستحق الآن. أحسنت.</p>'}
+      <h3>نقاطك الضعيفة</h3>
+      ${weak.length ? `<ul class="mastery">${weak.map((x) => `<li><span>سورة ${esc(sname(x.s))} الآية ${ar(x.a)} — أخطأت ${ar(x.x.e)} ${x.x.e > 2 && x.x.e < 11 ? 'مرات' : 'مرة'}</span> <button type="button" data-a="rev" data-s="${x.s}" data-f="${x.a}" data-t="${x.a}">سمّعها</button> <button type="button" data-a="play" data-s="${x.s}" data-f="${x.a}">استمع</button></li>`).join('')}</ul>` : '<p>لم تُسجَّل أخطاء بعد.</p>'}`;
+  };
+  V.progress = async function () {
+    const started = [...new Set(Object.keys(DB.ayah).map((k) => +k.split(':')[0]))].sort((p, q) => p - q);
+    $m.innerHTML = `<h2>سجلّي</h2>
+      <h3>إتقان السور</h3>
+      ${started.length ? `<ul class="mastery">${started.map((s) => { const m = mastery(s); return `<li><span>${esc(sname(s))}</span><span class="bar" aria-hidden="true"><i style="width:${m.pct}%"></i></span><span>${ar(m.pct)}٪ <span class="muted">(${ar(m.seen)} من ${ar(m.tot)} آية)</span></span></li>`; }).join('')}</ul>` : '<p>لم تسمّع شيئًا بعد.</p>'}
+      <h3>آخر جلسات التسميع</h3>
+      ${DB.history.length ? `<ul class="mastery">${DB.history.slice(0, 30).map((h, i) => `<li><span>${new Date(h.t).toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' })} — ${esc(sname(h.s))} ${ar(h.a1)}–${ar(h.a2)} (${esc((RW[h.r] || '').split(' عن ')[0])}): ${esc(h.grade)} ${ar(h.pct)}٪</span> <button type="button" data-a="open-rep" data-i="${i}">التفاصيل</button></li>`).join('')}</ul>` : '<p>لا جلسات بعد.</p>'}
+      <div class="row"><button type="button" data-a="export">نسخة احتياطية</button> <button type="button" data-a="import">استعادة</button></div>`;
+  };
+  V.settings = async function () {
+    const c = ST();
+    const sel = (id, key, opts) => `<select id="${id}" data-s="${key}">${opts.map(([v, l]) => `<option value="${v}"${String(c[key]) === String(v) ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    $m.innerHTML = `<h2>الإعدادات</h2>
+      <section class="card"><h3>التصحيح</h3>
+        <div class="row"><label for="s-v">التصحيح المسموع</label>${sel('s-v', 'voice', [['tts', 'صوت ناطق يقول الخطأ والصواب'], ['word', 'صوت القارئ يتلو الكلمة الصحيحة (حفص)'], ['ayah', 'صوت القارئ يتلو الآية كاملة'], ['off', 'بلا صوت (كتابة واهتزاز فقط)']])}</div>
+        <div class="row"><label><input type="checkbox" data-s="vibrate"${c.vibrate ? ' checked' : ''}> الاهتزاز عند الخطأ (نمط مختلف لكل نوع)</label></div>
+        <div class="row"><label for="s-rate">سرعة الصوت الناطق</label>${sel('s-rate', 'rate', [['0.8', 'بطيئة'], ['1', 'عادية'], ['1.25', 'سريعة']])}</div>
+        <div class="row"><label for="s-h">التلقين بعد توقف</label>${sel('s-h', 'hintSec', [['0', 'بلا تلقين'], ['5', '٥ ثوانٍ'], ['7', '٧ ثوانٍ'], ['10', '١٠ ثوانٍ'], ['15', '١٥ ثانية']])}</div>
+        <div class="row"><label for="s-rec">قارئ رواية حفص</label>${sel('s-rec', 'reciter', [['Husary_128kbps', 'محمود خليل الحصري'], ['Minshawy_Murattal_128kbps', 'محمد صديق المنشاوي'], ['Alafasy_128kbps', 'مشاري العفاسي'], ['Abdul_Basit_Murattal_192kbps', 'عبد الباسط عبد الصمد']])}</div>
+        <p class="muted">أنماط الاهتزاز: الإبدال اهتزازة، والنقص ثلاث قصيرة، والقفز طويلة، والمتشابه سريعة متتابعة، والرواية الأخرى اثنتان.</p></section>
+      <section class="card"><h3>العرض</h3>
+        <div class="row"><label><input type="checkbox" data-s="showText"${c.showText ? ' checked' : ''}> إظهار نص الآية أثناء التسميع (للمراجعة لا للاختبار)</label></div>
+        <div class="row"><label for="s-lang">لهجة التعرف على الصوت</label>${sel('s-lang', 'lang', [['ar-SA', 'العربية (السعودية)'], ['ar-EG', 'العربية (مصر)'], ['ar-AE', 'العربية (الإمارات)']])}</div>
+        <div class="row"><label><input type="checkbox" data-s="typeMode"${c.typeMode ? ' checked' : ''}> وضع التجربة بالكتابة (بدل الميكروفون)</label></div></section>
+      ${acctSettings()}
+      <section class="card"><h3>عن تالين</h3><p>تالين — منصة تسميع القرآن وتحفيظه. يعمل وحده بلا حساب، أو مربوطًا بحلقتك في مؤسستك فيصل إليك وردك ويصل تسميعك إلى محفّظك وولي أمرك.</p>
+        <p class="muted">النصوص والخطوط من مصاحف مجمع الملك فهد بالروايات، والتلاوات من everyayah.com وmp3quran.net وquran.com. التعرف على الكلام من خدمة جوجل في الهاتف، ويكشف أخطاء الكلمات لا أحكام التجويد.</p></section>`;
+  };
+
+  // ------------------------------------------------------------------ الأحداث
+  $m.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-a]'); if (!b) return; const d = b.dataset;
+    switch (d.a) {
+      case 'go-recite': await go('recite'); break;
+      case 'go-review': await go('review'); break;
+      case 'go-home': await go('home'); break;
+      case 'mic': if (R.active) await stopReciting(false); else await startReciting(); break;
+      case 'hint': if (R.active && R.sess) { R.lastProgress = 0; hintTick(); } else live('ابدأ التسميع أولًا'); break;
+      case 'listen-ayah': { const w = R.sess && R.words[Math.min(R.sess.p, R.words.length - 1)]; const s = w ? w.s : +ST().surah, a = w ? w.a : +ST().from; await pauseListen(); await playAyah(ST().riwaya, s, a); resumeListen(); break; }
+      case 'again': await go('recite'); break;
+      case 'fix': { const r = R.last || DB.history[0]; const bad = r.log.map((x) => x.a).filter(Boolean); if (bad.length) { Object.assign(ST(), { surah: r.s, from: Math.min(...bad), to: Math.max(...bad), auto: false, mode: 'tasmee', riwaya: r.r }); save(); } await go('recite'); break; }
+      case 'do-assign': { const a = (DB.acct.assignments || []).find((x) => x.id === +d.id); if (a) { Object.assign(ST(), { riwaya: a.riwaya || 'hafs', surah: a.s, from: a.a1, to: a.a2, auto: false, mode: 'tasmee' }); R.nextAssignment = a.id; save(); await go('recite'); live(`ورد ${a.kind}: سورة ${a.surah} من ${ar(a.a1)} إلى ${ar(a.a2)}. اضغط «اسمعني»`); } break; }
+      case 'acct-sync': await sync(false); await V[view](); break;
+      case 'live-open': await go('live'); break;
+      case 'live-req': {
+        const A = DB.acct; const a = (A.assignments || []).find((x) => x.done == null); const c = ST();
+        const body = a ? { s: a.s, a1: a.a1, a2: a.a2, riwaya: a.riwaya || 'hafs', assignment_id: a.id } : { s: +c.surah, a1: +c.from || 1, a2: +c.to || +c.from || 1, riwaya: c.riwaya };
+        b.disabled = true;
+        try { await apiCall('live.request', body, A.server, A.token); live('أُرسل طلبك إلى الشيخ'); await go('live'); } catch (e) { alertMsg(e.message); b.disabled = false; }
+        break;
+      }
+      case 'live-mute': if (LV.mic) { const m = b.getAttribute('aria-pressed') !== 'true'; await LV.mic.setEnabled(!m); b.setAttribute('aria-pressed', String(m)); b.textContent = m ? 'إلغاء الكتم' : 'كتم صوتي'; live(m ? 'كتمت صوتك' : 'صوتك مسموع'); } break;
+      case 'live-cancel': {
+        const A = DB.acct;
+        if (LV.lastStatus === 'waiting') { try { await apiCall('live.cancel', { id: LV.id }, A.server, A.token); } catch { /* */ } await liveLeave(); live('ألغيت الطلب'); await go('home'); }
+        else if (confirm('مغادرة المكالمة؟ الشيخ هو الذي ينهي الجلسة ويسجّلها.')) { await liveLeave(); await go('home'); }
+        break;
+      }
+      case 'acct-out': if (confirm('الخروج من حساب المؤسسة؟ يبقى سجلك على الهاتف.')) { DB.acct = null; save(); await V.settings(); live('خرجت من الحساب'); } break;
+      case 'rev': Object.assign(ST(), { surah: +d.s, from: +d.f, to: +d.t, auto: false, mode: 'tasmee' }); save(); await go('recite'); break;
+      case 'play': await playAyah(ST().riwaya === 'hafs' ? 'hafs' : ST().riwaya, +d.s, +d.f); break;
+      case 'open-rep': R.last = DB.history[+d.i]; await go('report'); break;
+      case 'export': { const t = JSON.stringify(DB); try { await navigator.clipboard.writeText(t); alertMsg('نُسخت النسخة الاحتياطية. احفظها في رسالة أو ملف.'); } catch { alertMsg('تعذّر النسخ'); } break; }
+      case 'import': {
+        const t = prompt('الصق النسخة الاحتياطية هنا'); if (!t) break;
+        try {
+          const s = JSON.parse(t);
+          if (!s || typeof s !== 'object' || !Array.isArray(s.history) || typeof s.ayah !== 'object') throw new Error('bad');
+          // نحتفظ بحساب المؤسسة الحالي، ونكمل الإعدادات الناقصة من الافتراضي
+          DB = { ...DB, history: s.history, ayah: s.ayah || {}, streak: s.streak || { last: '', days: 0 }, settings: { ...DEF, ...(s.settings || {}) } };
+          save(); alertMsg('تمت الاستعادة'); await go('progress');
+        } catch { alertMsg('النص غير صالح. الصق النسخة الاحتياطية كما نسختها من تالين.'); }
+        break;
+      }
+      default: break;
+    }
+  });
+  $m.addEventListener('change', async (e) => {
+    const t = e.target; const k = t.dataset.s; if (!k) return;
+    ST()[k] = t.type === 'checkbox' ? t.checked : t.value; save();
+    if (view === 'recite' && (k === 'riwaya' || k === 'surah')) { if (k === 'surah') { ST().from = 1; ST().to = 999; } await V.recite(); const el = byId(t.id); if (el) el.focus(); live('تم'); }
+    else if (view === 'recite' && (k === 'showText' || k === 'typeMode')) await V.recite();
+    else live('حُفظ');
+  });
+  $m.addEventListener('submit', async (e) => {
+    if (e.target.dataset.f === 'acct') { e.preventDefault(); await acctLogin(); return; }
+    if (e.target.dataset.f !== 'type') return; e.preventDefault();
+    const inp = byId('f-type'); const v = inp.value.trim(); inp.value = '';
+    if (!R.active) { live('اضغط «اسمعني» أولًا'); return; }
+    onText(v, true); inp.focus();
+  });
+  document.addEventListener('backbutton', () => { if (view !== 'home') go('home'); });
+  if (P.App) P.App.addListener('backButton', () => { if (view !== 'home') go('home'); else P.App.exitApp(); });
+
+  (async function main() {
+    buildNav();
+    try { await boot(); } catch (e) { $m.innerHTML = '<p>تعذّر تحميل المصحف.</p>'; return; }
+    await go('home', null);
+    if (DB.acct) { await sync(true); if (view === 'home') await V.home(); }
+    document.addEventListener('resume', () => sync(true));
+    if (P.App) P.App.addListener('resume', () => sync(true));
+  })();
+})();

@@ -1,0 +1,9 @@
+Options -Indexes
+DirectoryIndex index.php
+# تمرير ترويسة الدخول إلى PHP في الاستضافات المشتركة
+RewriteEngine On
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+<FilesMatch "\.(sqlite|db|log)$">
+  Require all denied
+</FilesMatch>

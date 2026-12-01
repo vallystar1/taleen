@@ -1,0 +1,3 @@
+Options -Indexes
+RedirectMatch 404 /(ci|\.git|\.github|node_modules)(/|$)
+RedirectMatch 404 \.(md|yml|json\.gz|keystore)$

@@ -1,0 +1,9 @@
+node_modules/
+android/
+dist/
+*.apk
+*.keystore
+*.jks
+server/data/*
+!server/data/.htaccess
+server/lib/manifest.json
