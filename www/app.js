@@ -26,10 +26,12 @@
   const RW = { hafs: 'حفص عن عاصم', shouba: 'شعبة عن عاصم', qaloon: 'قالون عن نافع', warsh: 'ورش عن نافع', bazzi: 'البزي عن ابن كثير', qumbul: 'قنبل عن ابن كثير', doori: 'الدوري عن أبي عمرو', soosi: 'السوسي عن أبي عمرو' };
   const cache = {};
   async function json(p) { if (!cache[p]) cache[p] = fetch(p).then((r) => r.json()); return cache[p]; }
-  let META = null, HAFS = null, INDEX = null, VAR = null;
+  let META = null, HAFS = null, INDEX = null, VAR = null, HAFSP = null;
   async function boot() {
-    META = await json('data/meta.json'); HAFS = await json('data/hafs.json');
-    setTimeout(async () => {
+    META = await json('data/meta.json');
+    HAFSP = json('data/hafs.json').then((h) => { HAFS = h; return h; });
+    HAFSP.catch(() => {});
+    setTimeout(async () => { await HAFSP;
       const all = [];
       for (let s = 1; s <= 114; s++) HAFS[s].forEach((x, i) => x[1].split(/\s+/).forEach((w) => all.push({ s, a: i + 1, n: E.norm(w) })));
       INDEX = E.buildIndex(all); VAR = await json('data/variants.json');
@@ -37,7 +39,7 @@
   }
   const sname = (s) => (META.surahs[s - 1] || {}).name || '';
   async function ayahsOf(r, s) {
-    if (r === 'hafs') return HAFS[s].map((x) => ({ u: x[0], m: x[1] }));
+    if (r === 'hafs') { if (!HAFS) await HAFSP; return HAFS[s].map((x) => ({ u: x[0], m: x[1] })); }
     const d = await json(`data/${r}.json`); return (d[s] || []).map((t) => ({ u: t, m: t }));
   }
   async function wordsFor(r, s, a1, a2) {
@@ -108,14 +110,26 @@
 
   // ------------------------------------------------------------------ الصوت: النطق، وتلاوة القارئ، والاهتزاز
   let speaking = false;
+  // 2.5.1: أي صوت شغال يتقفل فورًا عند «إيقاف»، وأي انتظار ليه حد أقصى عشان التطبيق ما يعلقش
+  const SND = { audio: null, wake: null };
+  const waitMax = (pr, ms) => Promise.race([Promise.resolve(pr).catch(() => {}), new Promise((r) => setTimeout(r, ms))]);
+  function stopSound() {
+    try { if (SND.audio) SND.audio.pause(); } catch { /* */ }
+    try { if (P.TextToSpeech) P.TextToSpeech.stop(); } catch { /* */ }
+    try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch { /* */ }
+    if (SND.wake) { const w = SND.wake; SND.wake = null; w(); }
+    speaking = false;
+  }
   async function say(text) {
     if (ST().voice === 'off' || !text) return;
     speaking = true;
+    const cancel = new Promise((r) => { SND.wake = r; });
     try {
-      if (P.TextToSpeech) await P.TextToSpeech.speak({ text, lang: 'ar-SA', rate: +ST().rate || 1, pitch: 1, volume: 1, category: 'playback' });
-      else if (window.speechSynthesis) await new Promise((res) => { const u = new SpeechSynthesisUtterance(text); u.lang = 'ar-SA'; u.rate = +ST().rate || 1; u.onend = res; u.onerror = res; speechSynthesis.speak(u); setTimeout(res, 8000); });
+      const max = Math.max(4000, String(text).length * 260 / (+ST().rate || 1));
+      if (P.TextToSpeech) await Promise.race([waitMax(P.TextToSpeech.speak({ text, lang: 'ar-SA', rate: +ST().rate || 1, pitch: 1, volume: 1, category: 'playback' }), max), cancel]);
+      else if (window.speechSynthesis) await Promise.race([new Promise((res) => { const u = new SpeechSynthesisUtterance(text); u.lang = 'ar-SA'; u.rate = +ST().rate || 1; u.onend = res; u.onerror = res; speechSynthesis.speak(u); setTimeout(res, max); }), cancel]);
     } catch { /* لا صوت */ }
-    speaking = false;
+    SND.wake = null; speaking = false;
   }
   const pad3 = (n) => String(n).padStart(3, '0');
   const RREC = { qaloon: [270, 'mahmoud-husary/r5'], warsh: [120, 'mahmoud-husary/r3'], bazzi: [296, 'okasha-kameny/r2'], doori: [269, 'mahmoud-husary/r4'], soosi: [65, 'abdulrasheed-sufi/r2'], shouba: [305, 'ali-hudhaifi/r3'] };
@@ -129,7 +143,8 @@
   }
   function playUrl(src, from, to) {
     return new Promise((res) => {
-      const au = new Audio(src); let done = false; const end = () => { if (!done) { done = true; au.pause(); res(); } };
+      const au = new Audio(src); let done = false; const end = () => { if (!done) { done = true; au.pause(); if (SND.audio === au) SND.audio = null; if (SND.wake === end) SND.wake = null; res(); } };
+      SND.audio = au; SND.wake = end;
       au.addEventListener('loadedmetadata', () => { if (from) au.currentTime = from; au.play().catch(end); }, { once: true });
       au.addEventListener('timeupdate', () => { if (to && au.currentTime >= to) end(); });
       au.addEventListener('ended', end); au.addEventListener('error', end);
@@ -150,7 +165,7 @@
   }
   async function playWord(wd) {
     // تلاوة الكلمة منفردة (رواية حفص) من ملفات quran.com، وإن تعذّر فبالنطق
-    if (ST().riwaya === 'hafs' && wd) {
+    if (ST().riwaya === 'hafs' && wd && HAFS) {
       const u = HAFS[wd.s][wd.a - 1][0].split(/\s+/).filter((x) => E.norm(x));
       const m = HAFS[wd.s][wd.a - 1][1].split(/\s+/).filter(Boolean);
       if (u.length === m.length) { speaking = true; await playUrl(`https://audio.qurancdn.com/wbw/${pad3(wd.s)}_${pad3(wd.a)}_${pad3(wd.k + 1)}.mp3`); speaking = false; return; }
@@ -204,7 +219,7 @@
       const li = document.createElement('li'); li.className = d.cls; li.innerHTML = `<span class="k">${d.k}:</span> ${d.html}`;
       const log = byId('rlog'); if (log) log.prepend(li);
       vibrate(ev.type); live(`${d.k}. ${li.textContent.replace(/^[^:]+:\s*/, '')}`);
-      if (d.speak && ST().voice !== 'off') {
+      if (d.speak && ST().voice !== 'off' && R.active && !R.stopping) {
         await pauseListen();
         if (ST().voice === 'word' && (ev.type === 'sub' || ev.type === 'miss')) { await say(ev.type === 'sub' ? 'خطأ' : 'نسيت'); await playWord(wordAt(ev.i)); }
         else if (ST().voice === 'ayah' && (ev.type === 'sub' || ev.type === 'miss')) { await say(ev.type === 'sub' ? 'خطأ، استمع' : 'نسيت، استمع'); const w = wordAt(ev.i); await playAyah(ST().riwaya, w.s, w.a); }
@@ -232,16 +247,20 @@
       const av = await SR.available(); if (!av.available) { alertMsg('التعرف على الكلام غير متاح في هذا الهاتف. ثبّت تطبيق «جوجل» أو فعّل الإدخال الصوتي.'); return false; }
       const p = await SR.requestPermissions(); if (p.speechRecognition && p.speechRecognition !== 'granted') { alertMsg('لم يُسمح باستعمال الميكروفون. اسمح به من إعدادات الهاتف.'); return false; }
       SR.addListener('partialResults', (d) => onText((d.matches || [])[0] || '', false));
-      SR.addListener('listeningState', (d) => { if (d.status === 'stopped') { listening = false; clearTimeout(R.restartT); R.restartT = setTimeout(() => { onText(R.seg.text, true); beginListen(); }, 650); } });
+      SR.addListener('listeningState', (d) => { if (d.status === 'started') R.srFails = 0; if (d.status === 'stopped') { listening = false; clearTimeout(R.restartT); if (!R.active) return; R.restartT = setTimeout(() => { if (!R.active) return; onText(R.seg.text, true); beginListen(); }, 650); } });
       srReady = true; return true;
     } catch (e) { alertMsg('تعذّر تشغيل الميكروفون: ' + e.message); return false; }
   }
   function beginListen() {
     if (!R.active || speaking || listening || !SR) return;
     R.seg = { text: '', done: 0 }; listening = true;
-    SR.start({ language: ST().lang || 'ar-SA', maxResults: 1, partialResults: true, popup: false }).catch(() => { listening = false; if (R.active && !speaking) setTimeout(beginListen, 400); });
+    SR.start({ language: ST().lang || 'ar-SA', maxResults: 1, partialResults: true, popup: false }).catch(() => {
+      listening = false; R.srFails = (R.srFails || 0) + 1;
+      if (R.srFails >= 6) { alertMsg('تعذّر تشغيل التعرف على الكلام. تأكد من اتصال الإنترنت ومن تطبيق «جوجل» في الهاتف، ثم حاول مرة أخرى.'); stopReciting(true); return; }
+      if (R.active && !speaking) setTimeout(beginListen, 400 * R.srFails);
+    });
   }
-  async function pauseListen() { if (SR && listening) { onText(R.seg.text, true); try { await SR.stop(); } catch { /* */ } listening = false; } clearTimeout(R.restartT); }
+  async function pauseListen() { clearTimeout(R.restartT); if (SR && listening) { if (R.active) onText(R.seg.text, true); listening = false; await waitMax(SR.stop(), 1500); } clearTimeout(R.restartT); }
   function resumeListen() { R.lastProgress = Date.now(); if (R.active) setTimeout(beginListen, 250); }
   function onText(text, final) {
     if (!R.active) return;
@@ -265,7 +284,7 @@
       if (R.hint === 1) { live('تلقين: الكلمة التالية'); await say(W[p].w); }
       else if (R.hint === 2) { const t = W.slice(p, p + 4).map((x) => x.w).join(' '); live('تلقين: ' + t); await say(t); }
       else { live('أستمع معك إلى الآية'); await playAyah(ST().riwaya, W[p].s, W[p].a); R.hint = 0; }
-      resumeListen();
+      if (R.active) resumeListen();
     })();
   }
 
@@ -290,7 +309,7 @@
     const locate = (k) => (INDEX ? INDEX.get(k) || [] : []);
     R.sess = new E.Session(R.words, { level: c.level, locate, variants, autoStart: c.auto && c.mode === 'tasmee' });
     R.cfg = { riwaya: c.riwaya, s, from, to, mode: c.mode, assignment: R.nextAssignment || null }; R.nextAssignment = null;
-    R.log = []; R.active = true; R.startT = Date.now(); R.lastProgress = Date.now(); R.hint = 0;
+    R.log = []; R.srFails = 0; R.stopping = false; R.active = true; R.startT = Date.now(); R.lastProgress = Date.now(); R.hint = 0;
     byId('rlog').innerHTML = ''; byId('mic').setAttribute('aria-pressed', 'true'); byId('mic').querySelector('span').textContent = 'إيقاف';
     updatePos();
     if (pre) {
@@ -301,15 +320,20 @@
         pre.words.forEach((w) => R.sess.feedWord(w));
       }
     } else live(c.auto ? 'أنا أسمعك. ابدأ من أي آية في السورة' : `أنا أسمعك. ابدأ من الآية ${ar(from)}`);
+    if (!R.active) return; // ضغط «إيقاف» أثناء الاستماع للآية
     clearInterval(R.hintT); R.hintT = setInterval(hintTick, 1000);
     if (NATIVE && SR) { if (!(await initSR())) { R.active = false; resetMic(); return; } beginListen(); }
   }
   function resetMic() { const m = byId('mic'); if (m) { m.setAttribute('aria-pressed', 'false'); m.querySelector('span').textContent = 'اسمعني'; } }
   async function stopReciting(silent) {
-    if (!R.active) return;
-    await pauseListen();
+    if (!R.active || R.stopping) return;
+    R.stopping = true;
+    // نوقف الصوت والتلقين فورًا، والزرار يرجع على طول
+    clearInterval(R.hintT); stopSound();
     if (R.seg.text) onText(R.seg.text, true);
-    R.active = false; clearInterval(R.hintT); resetMic();
+    R.active = false; resetMic(); live('توقّف الاستماع');
+    try { clearTimeout(R.restartT); if (SR && listening) { listening = false; await waitMax(SR.stop(), 300); } } catch { /* */ }
+    R.stopping = false;
     if (!silent) await finish();
   }
   async function finish() {
@@ -326,8 +350,8 @@
     if (DB.acct) { DB.acct.pending = (DB.acct.pending || []).concat([rec]).slice(-200); }
     save(); if (DB.acct) sync(true);
     R.last = rec; resetMic();
-    await say(`انتهى التسميع. ${sc.grade}. ${sc.errs ? 'عدد الأخطاء ' + sc.errs : 'بلا أخطاء'}`);
     await go('report');
+    say(`انتهى التسميع. ${sc.grade}. ${sc.errs ? 'عدد الأخطاء ' + sc.errs : 'بلا أخطاء'}`);
   }
 
   // ------------------------------------------------------------------ حساب المؤسسة: الدخول والمزامنة والأوراد
@@ -352,7 +376,7 @@
       const msgs = (j.notices || []).map((n) => n.text);
       if (j.done && j.done.length) msgs.unshift('أحسنت! أُنجز الورد ووصل إلى محفّظك.');
       if (!j.active && send.length) msgs.unshift('لم يُرفع التسميع: ' + (j.reason || 'اشتراك المؤسسة غير فعّال'));
-      if (msgs.length) { alertMsg(msgs.join('. ')); if (!quiet) await say(msgs[0]); }
+      if (msgs.length) { alertMsg(msgs.join('. ')); if (!quiet) say(msgs[0]); }
       else if (!quiet) live(send.length ? `رُفع ${ar(send.length)} تسميع إلى محفّظك` : 'تمت المزامنة');
     } catch (e) { if (!quiet) alertMsg('تعذّرت المزامنة: ' + e.message + '. سيُرفع التسميع لاحقًا.'); }
     finally { syncing = false; }
@@ -365,7 +389,8 @@
       if (j.user.role !== 'student') { alertMsg(`هذا حساب ${j.user.role_name}. يُستعمل من لوحة الويب، وتطبيق الهاتف للطلاب.`); return; }
       const me = await apiCall('auth.me', {}, srv, j.token);
       DB.acct = { server: srv, token: j.token, user: j.user, inst: me.inst && me.inst.name, halaqa: me.halaqa, pending: [], assignments: [] };
-      save(); await sync(true); await V.settings(); const h = byId('acct-h'); if (h) { h.tabIndex = -1; h.focus(); }
+      save(); await sync(true);
+      if (view === 'home') await go('home'); else { await V.settings(); const h = byId('acct-h'); if (h) { h.tabIndex = -1; h.focus(); } }
       alertMsg(`مرحبًا ${j.user.name}. ارتبطتَ بـ ${DB.acct.inst || 'مؤسستك'}${me.halaqa ? '، حلقة ' + me.halaqa.name : ''}.`);
     } catch (e) { alertMsg('تعذّر الدخول: ' + e.message); }
   }
@@ -464,7 +489,7 @@
           await liveLeave(); vibrate('done');
           const r = x.result || {}; await sync(true);
           $m.innerHTML = `<h2>انتهى التسميع المباشر</h2><section class="card score"><div class="ring" style="--p:${r.pct || 0}" aria-hidden="true"><b>${ar(r.pct || 0)}٪</b></div><p><strong>${esc(r.grade || '')}</strong>${r.errs ? ' — ' + errN(+r.errs) : ''}</p>${r.note ? `<p>ملاحظة الشيخ: ${esc(r.note)}</p>` : ''}</section><div class="row"><button type="button" class="primary" data-a="go-home">الرئيسية</button></div>`;
-          const h = $m.querySelector('h2'); h.tabIndex = -1; h.focus(); await say(`انتهى التسميع المباشر. ${r.grade || ''}`); return;
+          const h = $m.querySelector('h2'); h.tabIndex = -1; h.focus(); say(`انتهى التسميع المباشر. ${r.grade || ''}`); return;
         }
         if (x.status === 'cancel') { await liveLeave(); alertMsg('أُلغي الطلب'); await go('home'); return; }
       }
@@ -543,7 +568,32 @@
   }
   if (UP && UP.addListener) UP.addListener('progress', (e) => { const el = byId('upd-box'); if (el && UPD.state === 'busy') { const p = el.querySelector('p'); if (p) p.textContent = `جارٍ تجهيز التحديث: ${ar(e.done)} من ${ar(e.total)} ملف`; } });
 
+  // 2.5.1: أول فتح من غير حساب: شاشة دخول بحساب الحلقة، أو الاستعمال من غير حساب
+  function navShow(on) { const n = byId('bnav'); n.hidden = !on; n.style.display = on ? '' : 'none'; }
+  function welcome() {
+    navShow(false);
+    const other = !window.TALEEN_SERVER;
+    $m.innerHTML = `<h2>أهلًا بك في تالين</h2>
+      <section class="card"><h3>الدخول بحساب حلقتي</h3>
+        <p class="muted">ادخل باسم الدخول وكلمة المرور اللذين أعطاك إياهما محفّظك، ليصلك وردك ويصل تسميعك إليه وإلى ولي أمرك.</p>
+        <form data-f="acct">
+          <div class="row"${other ? '' : ' hidden style="display:none"'}><label for="ac-srv">عنوان المنصة</label><input id="ac-srv" type="text" dir="ltr" value="${esc(window.TALEEN_SERVER || '')}" placeholder="example.com/taleen/server"></div>
+          <div class="row"><label for="ac-ph">اسم الدخول</label><input id="ac-ph" type="text" dir="ltr" autocomplete="username"></div>
+          <div class="row"><label for="ac-pw">كلمة المرور</label><input id="ac-pw" type="password" dir="ltr" autocomplete="current-password"></div>
+          <div class="row"><button type="submit" class="primary">دخول</button></div></form>
+        ${other ? '' : '<p><button type="button" data-a="acct-other">منصة أخرى؟ غيّر عنوان المنصة</button></p>'}</section>
+      <section class="card"><h3>ليس لي حلقة</h3><p class="muted">يمكنك التسميع وحدك ومراجعة حفظك بلا حساب، وربط التطبيق بحلقتك في أي وقت من الإعدادات.</p>
+        <div class="row"><button type="button" data-a="solo">متابعة بدون حساب</button></div></section>`;
+  }
+  function linkCard() {
+    if (DB.acct) return '';
+    return `<section class="card" aria-label="الارتباط بحلقتي"><h3>اربط تطبيقك بحلقتك</h3><p>ليصلك وردك من محفّظك ويصل تسميعك إليه.</p>
+      <div class="row"><button type="button" data-a="go-link">الدخول بحساب حلقتي</button></div></section>`;
+  }
+
   V.home = async function () {
+    if (!DB.acct && !DB.solo && !DB.history.length) { welcome(); return; }
+    navShow(true);
     const due = dueList(); const last = DB.history[0]; const k = DB.streak;
     const totalAyat = Object.keys(DB.ayah).length;
     const avg = DB.history.length ? Math.round(DB.history.slice(0, 20).reduce((p, x) => p + x.pct, 0) / Math.min(20, DB.history.length)) : 0;
@@ -559,7 +609,7 @@
         <div class="stat" role="listitem"><b>${ar(totalAyat)}</b><span>آية سمّعتها</span></div>
         <div class="stat" role="listitem"><b>${ar(avg)}٪</b><span>متوسط الإتقان</span></div>
       </div>
-      <div id="upd-card"></div>${acctHome()}<div id="live-card"></div>${badgesHome()}
+      <div id="upd-card"></div>${acctHome()}${linkCard()}<div id="live-card"></div>${badgesHome()}
       <section class="card"><h3>كيف أستعمل تالين؟</h3><ol>
         <li>من «سمّعني» اختر الرواية والسورة والآيات، أو فعّل «البدء من أي موضع».</li>
         <li>اضغط «اسمعني» واقرأ من حفظك بصوت واضح.</li>
@@ -645,7 +695,10 @@
       case 'go-recite': await go('recite'); break;
       case 'go-review': await go('review'); break;
       case 'go-home': await go('home'); break;
-      case 'mic': if (R.active) await stopReciting(false); else await startReciting(); break;
+      case 'solo': DB.solo = true; save(); await go('home'); live('يمكنك ربط التطبيق بحلقتك في أي وقت من الإعدادات'); break;
+      case 'go-link': await go('settings', 'acct-h'); break;
+      case 'acct-other': { const r = byId('ac-srv').closest('.row'); r.hidden = false; r.style.display = ''; b.closest('p').remove(); byId('ac-srv').focus(); break; }
+      case 'mic': if (R.active) await stopReciting(false); else if (!R.busy) { R.busy = true; try { await startReciting(); } finally { R.busy = false; } } break;
       case 'hint': if (R.active && R.sess) { R.lastProgress = 0; hintTick(); } else live('ابدأ التسميع أولًا'); break;
       case 'listen-ayah': { const w = R.sess && R.words[Math.min(R.sess.p, R.words.length - 1)]; const s = w ? w.s : +ST().surah, a = w ? w.a : +ST().from; await pauseListen(); await playAyah(ST().riwaya, s, a); resumeListen(); break; }
       case 'again': await go('recite'); break;
