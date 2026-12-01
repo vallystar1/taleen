@@ -3,7 +3,7 @@
 'use strict';
 const { V, MENUS, HOOKS, XK, call, act, say, esc, ar, date, ago, field, go, route, byId, $m, API } = T;
 
-MENUS.dev = [['d-view', 'الرؤية بعين المستخدم'], ['d-update', 'التحديث'], ['d-version', 'فحص الإصدار'], ...MENUS.owner.filter(([v]) => v !== 'account'), ['account', 'حسابي']];
+MENUS.dev = [['d-view', 'الرؤية بعين المستخدم'], ['d-update', 'التحديث'], ['d-app', 'تحديث التطبيق'], ['d-version', 'فحص الإصدار'], ...MENUS.owner.filter(([v]) => v !== 'account'), ['account', 'حسابي']];
 
 /* ------------------------------------------------------------ شريط «تشاهد بعين ...» يظهر للمطوّر وحده أثناء الرؤية */
 HOOKS.nav.push(() => {
@@ -51,6 +51,40 @@ V['d-update'] = async function () {
     ${v.backups.length ? `<h3>النسخ الاحتياطية قبل التحديثات</h3><ul class="list">${v.backups.map((b) => `<li dir="ltr" style="text-align:right">${esc(b)}</li>`).join('')}</ul><p class="muted">محفوظة في server/data/backups على الاستضافة.</p>` : ''}`;
 };
 
+/* ------------------------------------------------------------ تحديث التطبيق (الأندرويد) */
+const mb = (n) => `${ar((n / 1048576).toFixed(1))} ميجا`;
+V['d-app'] = async function () {
+  const v = await call('dev.app'); const a = v.apk;
+  $m.innerHTML = `<h2>تحديث التطبيق</h2>
+    <section class="card"><h3>تحديث الواجهة التلقائي</h3>
+      <p>${v.ota_web ? `الواجهة المنشورة على المنصة رقم <strong>${ar(v.ota_web)}</strong>${v.ota_signed ? ' <span class="badge">موقّعة</span>' : ' <span class="badge bad">غير موقّعة</span>'} — تحتاج إصدار أندرويد ${ar(v.ota_native)} أو أحدث.` : '<span class="badge bad">لا توجد واجهة منشورة</span>'}</p>
+      <p class="muted">أغلب التعديلات (الشاشات والنصوص والتصميم) تصل إلى الهواتف وحدها عند رفع حزمة التحديث من «التحديث». يبحث التطبيق كل ست ساعات، ويطبّق التحديث عند فتحه في المرة التالية.</p></section>
+    <section class="card"><h3>ملف التطبيق (APK) على المنصة</h3>
+      ${a ? `<p>الإصدار <strong dir="ltr">${esc(a.name || String(a.code))}</strong> (رقم ${ar(a.code)}) — ${mb(a.size)} — ${date(a.t)}${a.src ? ` — ${esc(a.src)}` : ''}</p>
+        <p>${a.force ? '<span class="badge bad">تحديث إجباري</span> لا يفتح التطبيق القديم إلا بعد التحديث.' : '<span class="badge">اختياري</span> تظهر للطالب بطاقة «إصدار جديد» مع زر التنزيل.'}</p>
+        ${a.notes ? `<p>الجديد: ${esc(a.notes)}</p>` : ''}
+        <p><a href="${esc(a.url)}" dir="ltr">${esc(a.url)}</a></p>
+        <form class="form" data-xf="app-save"><h4>تعديل الرسالة</h4>
+          ${field('xa-notes', 'الجديد في هذا الإصدار (يظهر للطلاب)', { type: 'textarea', value: a.notes })}
+          ${field('xa-force', 'تحديث إجباري (لا يفتح التطبيق القديم إلا بعد التحديث)', { type: 'checkbox', value: a.force })}
+          <div class="row"><button class="primary" type="submit">حفظ</button> <button type="button" data-xa="app-remove">إيقاف إشعار التحديث وحذف الملف</button></div></form>`
+        : '<p>لا يوجد ملف تطبيق على المنصة، فلن يصل الطلابَ إشعار بإصدار جديد حتى ترفع واحدًا هنا.</p>'}</section>
+    <form class="card form" data-xf="app-github"><h3>جلب أحدث نسخة من GitHub</h3>
+      <p class="muted">تنزّل المنصة taleen.apk من آخر إصدار منشور على المستودع وتضعه مكان القديم، ويؤخذ رقم الإصدار من اسمه (v1.0.رقم).</p>
+      ${field('xg-repo', 'المستودع', { value: v.repo, ltr: true })}
+      ${field('xg-notes', 'الجديد في هذا الإصدار (اختياري)', { type: 'textarea' })}
+      ${field('xg-force', 'تحديث إجباري', { type: 'checkbox' })}
+      <div class="row"><button class="primary" type="submit">اجلب وانشر</button></div></form>
+    <form class="card form" data-xf="app-upload"><h3>أو ارفع ملف APK بنفسك</h3>
+      <p class="muted">أقصى حجم رفع في الاستضافة: <span dir="ltr">${esc(v.max_upload)}</span></p>
+      <div class="row"><label for="xu-file">ملف التطبيق (APK)</label><input id="xu-file" type="file" accept=".apk,application/vnd.android.package-archive"></div>
+      ${field('xu-code', 'رقم الإصدار (versionCode) — الرقم الأخير من اسم الإصدار على GitHub', { type: 'number', min: 1 })}
+      ${field('xu-notes', 'الجديد في هذا الإصدار (اختياري)', { type: 'textarea' })}
+      ${field('xu-force', 'تحديث إجباري', { type: 'checkbox' })}
+      <div class="row"><button class="primary" type="submit">ارفع وانشر</button></div></form>
+    <div id="xa-res" role="status"></div>`;
+};
+
 /* ------------------------------------------------------------ فحص الإصدار والملفات */
 V['d-version'] = async function () {
   const v = await call('dev.version');
@@ -72,6 +106,11 @@ V['d-version'] = async function () {
 /* ------------------------------------------------------------ الأحداث */
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-xa]'); if (!b) return;
+  if (b.dataset.xa === 'app-remove') {
+    if (!confirm('إيقاف إشعار تحديث التطبيق وحذف ملف الـAPK من المنصة؟')) return;
+    if (await act(() => call('dev.app.remove'))) { say('حُذف ملف التطبيق', true); await V['d-app'](); }
+    return;
+  }
   if (b.dataset.xa === 'view') {
     b.disabled = true;
     const r = await act(() => call('dev.view', { id: +b.dataset.id }));
@@ -84,6 +123,34 @@ document.addEventListener('click', async (e) => {
 document.addEventListener('submit', async (e) => {
   const f = e.target.closest('form[data-xf]'); if (!f) return; e.preventDefault();
   if (f.dataset.xf === 'find') { location.hash = `d-view/${encodeURIComponent(byId('xq').value.trim())}`; return; }
+  if (f.dataset.xf && f.dataset.xf.startsWith('app-')) {
+    const res = byId('xa-res'); const btn = f.querySelector('[type=submit]');
+    const done = async (msg) => { await V['d-app'](); const r2 = byId('xa-res'); if (r2) r2.innerHTML = `<p class="card">${esc(msg)}</p>`; say(msg, true); };
+    const bad = (err) => { res.innerHTML = `<p class="card" style="background:var(--bad-soft);color:var(--bad)">${esc(err.message)}</p>`; say(err.message, true); btn.disabled = false; };
+    if (f.dataset.xf === 'app-save') {
+      try { await call('dev.app.save', { notes: byId('xa-notes').value, force: byId('xa-force').checked ? '1' : '' }); await done('حُفظ'); } catch (err) { bad(err); }
+      return;
+    }
+    if (f.dataset.xf === 'app-github') {
+      btn.disabled = true; res.innerHTML = '<p class="card">جارٍ جلب التطبيق من GitHub… قد يستغرق دقيقة.</p>'; say('جارٍ جلب التطبيق من GitHub');
+      try { const r = await call('dev.app.github', { repo: byId('xg-repo').value.trim(), notes: byId('xg-notes').value, force: byId('xg-force').checked ? '1' : '' }); await done(`نُشر الإصدار ${r.apk.name || r.apk.code}، وسيصل الطلابَ إشعار التحديث`); } catch (err) { bad(err); }
+      return;
+    }
+    if (f.dataset.xf === 'app-upload') {
+      const file = byId('xu-file').files[0]; const code = +byId('xu-code').value;
+      if (!file) { say('اختر ملف التطبيق أولًا', true); byId('xu-file').focus(); return; }
+      if (!code) { say('اكتب رقم الإصدار', true); byId('xu-code').focus(); return; }
+      btn.disabled = true; res.innerHTML = '<p class="card">جارٍ الرفع…</p>'; say('جارٍ رفع ملف التطبيق');
+      try {
+        const fd = new FormData(); fd.append('file', file); fd.append('code', String(code)); fd.append('name', `v1.0.${code}`); fd.append('notes', byId('xu-notes').value); fd.append('force', byId('xu-force').checked ? '1' : '');
+        const r = await fetch(`${API}?r=dev.app.upload`, { method: 'POST', headers: { Authorization: `Bearer ${T.token()}` }, body: fd });
+        let j; try { j = await r.json(); } catch { j = { ok: false, error: 'رد غير مفهوم من الخادم (غالبًا الملف أكبر من المسموح؛ استعمل «جلب أحدث نسخة من GitHub»).' }; }
+        if (!j.ok) throw new Error(j.error);
+        await done(`رُفع الإصدار ${code}، وسيصل الطلابَ إشعار التحديث`);
+      } catch (err) { bad(err); }
+      return;
+    }
+  }
   if (f.dataset.xf === 'update') {
     const file = byId('xfile').files[0]; const res = byId('x-res');
     if (!file) { say('اختر ملف التحديث أولًا', true); byId('xfile').focus(); return; }

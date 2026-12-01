@@ -62,6 +62,7 @@
   const V = {};
   let view = 'home';
   async function go(v, focus) {
+    if (UPD.forced) { forcedScreen(); return; }
     if (view === 'recite' && v !== 'recite' && R.active) await stopReciting(true);
     view = v;
     document.querySelectorAll('#bnav button').forEach((b) => b.setAttribute('aria-current', b.dataset.v === v ? 'page' : 'false'));
@@ -481,7 +482,26 @@
   // ------------------------------------------------------------------ 2.4.0: التحديث التلقائي للتطبيق
   // الواجهة بتتحدّث لوحدها من الخادم (موقّعة بمفتاح التطبيق)؛ ولما التحديث يحتاج APK جديد بيظهر زرار تنزيل.
   const UP = P.TaleenUpdate; const WEB = +window.TALEEN_WEB || 0;
-  const UPD = { state: '', web: 0, msg: '', last: 0 };
+  const UPD = { state: '', web: 0, msg: '', last: 0, apk: null, code: 0, forced: false };
+  // 2.5.0: ملف التطبيق (APK) الجديد اللي المطوّر نشره على المنصة
+  async function checkApk() {
+    if (!UP || !NATIVE || !window.TALEEN_SERVER) return;
+    try {
+      if (!UPD.code) UPD.code = +(await UP.info()).versionCode || 0;
+      const r = await apiCall('app.latest', {}, window.TALEEN_SERVER);
+      UPD.apk = r.code && UPD.code && r.code > UPD.code ? r : null;
+      UPD.forced = !!(UPD.apk && UPD.apk.force);
+      if (UPD.forced) forcedScreen(); else if (view === 'home') updHome();
+    } catch { /* من غير نت: نكمّل عادي */ }
+  }
+  function forcedScreen() {
+    const a = UPD.apk; byId('bnav').hidden = true; byId('bnav').style.display = 'none';
+    $m.innerHTML = `<h2>تحديث تالين مطلوب</h2><section class="card"><p>صدر إصدار جديد من التطبيق، ولا بد من تنزيله لمتابعة الاستعمال. بياناتك وسجلك محفوظة.</p>
+      ${a.notes ? `<p><strong>الجديد:</strong> ${esc(a.notes)}</p>` : ''}${a.size ? `<p class="muted">الحجم ${ar((a.size / 1048576).toFixed(1))} ميجا</p>` : ''}
+      <div class="row"><button type="button" class="primary" data-a="upd-apk">تنزيل الإصدار الجديد</button></div>
+      <p class="muted">بعد التنزيل افتح الملف واضغط «تحديث». إن سألك الهاتف عن السماح بالتثبيت من هذا المصدر فاسمح له.</p></section>`;
+    const h = $m.querySelector('h2'); if (h) { h.tabIndex = -1; h.focus(); }
+  }
   const otaUrl = () => { const u = apiUrl(window.TALEEN_SERVER); return u ? u.replace(/\/api\.php$/, '').replace(/\/server$/, '') + '/www/' : ''; };
   async function checkUpdate(manual) {
     if (!UP || !NATIVE || !otaUrl()) { if (manual) live('التحديث التلقائي يعمل في تطبيق الهاتف فقط'); return; }
@@ -503,17 +523,20 @@
       // تحديث اتجهّز في المرة اللي فاتت: يتطبّق دلوقتي في أول الفتح قبل ما الطالب يبدأ
       if (i.prepared > WEB && view === 'home') { live('جارٍ تطبيق تحديث تالين'); await UP.activate(); return; }
     } catch { /* نكمّل عادي */ }
+    checkApk();
     setTimeout(() => checkUpdate(false), 4000);
     setInterval(() => { if (Date.now() - UPD.last > 6 * 3600e3) checkUpdate(false); }, 15 * 60e3);
   }
   function updHome() {
     const el = byId('upd-card'); if (!el) return;
-    el.innerHTML = UPD.state === 'native' ? `<section class="card" aria-label="تحديث التطبيق"><h3>إصدار جديد من تالين</h3>
-      <p>يوجد إصدار جديد من التطبيق يلزم تنزيله مرة واحدة، وبياناتك وسجلك محفوظة.</p>
+    const a = UPD.apk;
+    el.innerHTML = a || UPD.state === 'native' ? `<section class="card" aria-label="تحديث التطبيق"><h3>إصدار جديد من تالين</h3>
+      <p>يوجد إصدار جديد من التطبيق يلزم تنزيله مرة واحدة، وبياناتك وسجلك محفوظة.</p>${a && a.notes ? `<p><strong>الجديد:</strong> ${esc(a.notes)}</p>` : ''}
       <div class="row"><button type="button" class="primary" data-a="upd-apk">تنزيل الإصدار الجديد</button></div></section>` : '';
   }
   function updRender() {
     const el = byId('upd-box'); if (!el) return;
+    if (UPD.apk && UPD.state !== 'busy' && UPD.state !== 'ready') UPD.state = 'native';
     const t = { busy: 'جارٍ البحث عن تحديث وتجهيزه…', ready: `التحديث ${ar(UPD.web)} جاهز.`, native: 'يوجد إصدار جديد من التطبيق يحتاج تنزيله.', none: 'التطبيق محدّث.', error: `تعذّر البحث عن تحديث: ${UPD.msg}` }[UPD.state] || '';
     el.innerHTML = `<p>إصدار الواجهة: ${ar(WEB || 0)}${t ? ` — ${esc(t)}` : ''}</p>
       <div class="row">${UPD.state === 'ready' ? '<button type="button" class="primary" data-a="upd-apply">تطبيق التحديث الآن</button>' : UPD.state === 'native' ? '<button type="button" class="primary" data-a="upd-apk">تنزيل الإصدار الجديد</button>' : `<button type="button" data-a="upd-check"${UPD.state === 'busy' ? ' disabled' : ''}>البحث عن تحديث</button>`}</div>`;
@@ -630,9 +653,9 @@
       case 'do-assign': { const a = (DB.acct.assignments || []).find((x) => x.id === +d.id); if (a) { Object.assign(ST(), { riwaya: a.riwaya || 'hafs', surah: a.s, from: a.a1, to: a.a2, auto: false, mode: 'tasmee' }); R.nextAssignment = a.id; save(); await go('recite'); live(`ورد ${a.kind}: سورة ${a.surah} من ${ar(a.a1)} إلى ${ar(a.a2)}. اضغط «اسمعني»`); } break; }
       case 'acct-sync': await sync(false); await V[view](); break;
       case 'live-open': await go('live'); break;
-      case 'upd-check': await checkUpdate(true); break;
+      case 'upd-check': await Promise.all([checkUpdate(true), checkApk()]); updRender(); break;
       case 'upd-apply': if (R.active) await stopReciting(true); live('جارٍ تطبيق التحديث'); try { await UP.activate(); } catch (e2) { alertMsg(e2.message); } break;
-      case 'upd-apk': { const u = window.TALEEN_APK; try { if (UP) await UP.openUrl({ url: u }); else window.open(u, '_blank'); } catch { window.open(u, '_blank'); } live('فتحت صفحة تنزيل الإصدار الجديد'); break; }
+      case 'upd-apk': { const u = (UPD.apk && UPD.apk.url) || window.TALEEN_APK; try { if (UP) await UP.openUrl({ url: u }); else window.open(u, '_blank'); } catch { window.open(u, '_blank'); } live('فتحت صفحة تنزيل الإصدار الجديد'); break; }
       case 'live-req': {
         const A = DB.acct; const a = (A.assignments || []).find((x) => x.done == null); const c = ST();
         const body = a ? { s: a.s, a1: a.a1, a2: a.a2, riwaya: a.riwaya || 'hafs', assignment_id: a.id } : { s: +c.surah, a1: +c.from || 1, a2: +c.to || +c.from || 1, riwaya: c.riwaya };
@@ -689,7 +712,7 @@
     await go('home', null);
     await bootUpdate();
     if (DB.acct) { await sync(true); if (view === 'home') await V.home(); }
-    const onResume = () => { sync(true); if (Date.now() - UPD.last > 6 * 3600e3) checkUpdate(false); };
+    const onResume = () => { sync(true); if (Date.now() - UPD.last > 6 * 3600e3) { checkUpdate(false); checkApk(); } };
     document.addEventListener('resume', onResume);
     if (P.App) P.App.addListener('resume', onResume);
   })();

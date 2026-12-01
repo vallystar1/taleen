@@ -75,6 +75,47 @@ function dev_only(): array {
     $u = me(); if ($u['role'] !== 'dev' || !empty($u['_imp'])) fail('طلب غير معروف', 404); // لا يكشف وجود الباب لغير المطوّر
     return $u;
 }
+/* ------------------------------------------------ 2.5.0: تحديث تطبيق الأندرويد (APK) من لوحة المطوّر */
+const APK_DIR = T_ROOT . '/www/app';
+function apk_info(): array { $a = json_decode((string) setting('app_apk', ''), true); return is_array($a) && !empty($a['code']) && is_file(APK_DIR . '/taleen.apk') ? $a : []; }
+function site_base(): string {
+    $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https') || (int) ($_SERVER['SERVER_PORT'] ?? 0) === 443;
+    $dir = rtrim(str_replace('\\', '/', dirname(dirname($_SERVER['SCRIPT_NAME'] ?? '/server/api.php'))), '/');
+    return ($https ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir;
+}
+function apk_public(): array {
+    $a = apk_info(); if (!$a) return ['code' => 0];
+    return ['code' => (int) $a['code'], 'name' => (string) ($a['name'] ?? ''), 'notes' => (string) ($a['notes'] ?? ''), 'force' => !empty($a['force']), 'size' => (int) $a['size'], 't' => (int) $a['t'], 'url' => site_base() . '/www/app/taleen.apk?v=' . (int) $a['code']];
+}
+/* يتأكد إن الملف تطبيق أندرويد ويحطه مكان القديم */
+function apk_install(string $tmp, int $code, string $name, string $notes, bool $force, string $src): array {
+    if ($code < 1 || $code > 2000000000) fail('رقم إصدار التطبيق (versionCode) غير صحيح');
+    $size = (int) @filesize($tmp);
+    if ($size < 100000 || $size > 150 * 1048576) fail('حجم الملف غير منطقي لتطبيق أندرويد');
+    if (!class_exists('ZipArchive')) fail('الاستضافة لا تدعم ZipArchive');
+    $z = new ZipArchive();
+    if ($z->open($tmp) !== true) fail('الملف ليس تطبيق أندرويد (APK) سليمًا');
+    $okApk = $z->locateName('AndroidManifest.xml') !== false && $z->locateName('classes.dex') !== false;
+    $z->close();
+    if (!$okApk) fail('الملف ليس تطبيق أندرويد (APK) سليمًا');
+    if (!is_dir(APK_DIR) && !@mkdir(APK_DIR, 0755, true)) fail('تعذّر إنشاء مجلد www/app');
+    @file_put_contents(APK_DIR . '/.htaccess', "AddType application/vnd.android.package-archive .apk\nOptions -Indexes\n<IfModule mod_headers.c>\n  Header set Cache-Control \"no-cache\"\n</IfModule>\n");
+    $dest = APK_DIR . '/taleen.apk';
+    if (!@copy($tmp, $dest . '.part') || !@rename($dest . '.part', $dest)) { @unlink($dest . '.part'); fail('تعذّر حفظ ملف التطبيق على الاستضافة'); }
+    $a = ['code' => $code, 'name' => mb_substr(trim($name), 0, 40), 'notes' => mb_substr(trim($notes), 0, 1500), 'force' => $force, 'size' => $size, 'sha' => hash_file('sha256', $dest), 't' => now(), 'src' => $src];
+    set_setting('app_apk', json_encode($a, JSON_UNESCAPED_UNICODE));
+    return $a;
+}
+function http_get(string $url, ?string $saveTo = null, int $timeout = 30): string {
+    if (!function_exists('curl_init')) fail('الاستضافة لا تدعم cURL');
+    $c = curl_init($url); $fh = null;
+    curl_setopt_array($c, [CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5, CURLOPT_TIMEOUT => $timeout, CURLOPT_CONNECTTIMEOUT => 15, CURLOPT_USERAGENT => 'taleen-server', CURLOPT_HTTPHEADER => ['Accept: application/vnd.github+json, application/octet-stream']]);
+    if ($saveTo) { $fh = fopen($saveTo, 'wb'); curl_setopt($c, CURLOPT_FILE, $fh); } else curl_setopt($c, CURLOPT_RETURNTRANSFER, true);
+    $r = curl_exec($c); $code = (int) curl_getinfo($c, CURLINFO_RESPONSE_CODE); $err = curl_error($c); curl_close($c); if ($fh) fclose($fh);
+    if ($r === false || $code !== 200) fail('تعذّر الاتصال بـ GitHub' . ($err ? ": $err" : " (رد بـ $code)"));
+    return $saveTo ? '' : (string) $r;
+}
+
 /* تطبيق ملف تحديث: الملفات في الـzip على طول (server/ وwww/ ...)، ومعها server/lib/manifest.json.
    لا يُكتب ملف التثبيت ولا مجلد data، وتُحفظ نسخة من كل ملف قبل استبداله في data/backups */
 function apply_update(string $zipPath): array {
@@ -772,6 +813,53 @@ case 'dev.update': {
     $up = $_FILES['file'] ?? null;
     if (!$up || ($up['error'] ?? 1) !== UPLOAD_ERR_OK) fail('لم يصل الملف. ' . (($up['error'] ?? 0) === UPLOAD_ERR_INI_SIZE ? 'حجمه أكبر من المسموح في الاستضافة.' : 'اختر ملف التحديث ثم ارفعه.'));
     out(['ok' => true] + apply_update($up['tmp_name']));
+}
+
+case 'app.latest': out(['ok' => true] + apk_public());
+case 'dev.app': {
+    dev_only();
+    $ota = (string) @file_get_contents(T_ROOT . '/www/ota.txt');
+    out(['ok' => true, 'apk' => apk_info() ? apk_public() + ['src' => apk_info()['src'] ?? ''] : null, 'repo' => setting('github_repo', 'vallystar1/taleen'),
+        'ota_web' => preg_match('/^web (\d+)$/m', $ota, $m1) ? (int) $m1[1] : 0, 'ota_native' => preg_match('/^native (\d+)$/m', $ota, $m2) ? (int) $m2[1] : 0, 'ota_signed' => is_file(T_ROOT . '/www/ota.sig'),
+        'max_upload' => ini_get('upload_max_filesize') . ' / ' . ini_get('post_max_size')]);
+}
+case 'dev.app.upload': {
+    dev_only();
+    $up = $_FILES['file'] ?? null;
+    if (!$up || ($up['error'] ?? 1) !== UPLOAD_ERR_OK) fail('لم يصل الملف. ' . (in_array($up['error'] ?? 0, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true) ? 'حجمه أكبر من المسموح في الاستضافة؛ استعمل «جلب من GitHub».' : 'اختر ملف التطبيق ثم ارفعه.'));
+    $a = apk_install($up['tmp_name'], (int) arg('code', 0), (string) arg('name', ''), (string) arg('notes', ''), (string) arg('force', '') === '1', 'رفع يدوي');
+    out(['ok' => true, 'apk' => apk_public()]);
+}
+case 'dev.app.github': {
+    dev_only();
+    @set_time_limit(300);
+    $repo = trim((string) arg('repo', setting('github_repo', 'vallystar1/taleen')));
+    if (!preg_match('#^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$#', $repo)) fail('اسم المستودع غير صحيح');
+    set_setting('github_repo', $repo);
+    $rel = json_decode(http_get("https://api.github.com/repos/$repo/releases/latest"), true);
+    if (!is_array($rel) || empty($rel['tag_name'])) fail('لم أجد إصدارًا منشورًا على GitHub');
+    if (!preg_match('/(\d+)$/', (string) $rel['tag_name'], $m)) fail('رقم الإصدار على GitHub غير مفهوم: ' . $rel['tag_name']);
+    $code = (int) $m[1];
+    $asset = null; foreach (($rel['assets'] ?? []) as $x) if (($x['name'] ?? '') === 'taleen.apk') $asset = $x;
+    if (!$asset) fail('الإصدار ' . $rel['tag_name'] . ' ليس فيه taleen.apk');
+    $cur = apk_info();
+    if ($cur && (int) $cur['code'] >= $code && arg('again', '') !== '1') fail('أحدث نسخة على GitHub (' . $code . ') موجودة على المنصة بالفعل');
+    $tmp = tempnam(sys_get_temp_dir(), 'apk');
+    try { http_get((string) $asset['browser_download_url'], $tmp, 240); apk_install($tmp, $code, (string) $rel['tag_name'], (string) arg('notes', ''), (string) arg('force', '') === '1', 'GitHub ' . $rel['tag_name']); }
+    finally { @unlink($tmp); }
+    out(['ok' => true, 'apk' => apk_public()]);
+}
+case 'dev.app.save': {
+    dev_only();
+    $a = apk_info(); if (!$a) fail('لا يوجد ملف تطبيق على المنصة');
+    $a['notes'] = mb_substr(trim((string) arg('notes', '')), 0, 1500); $a['force'] = (string) arg('force', '') === '1' || arg('force') === true;
+    set_setting('app_apk', json_encode($a, JSON_UNESCAPED_UNICODE));
+    out(['ok' => true, 'apk' => apk_public()]);
+}
+case 'dev.app.remove': {
+    dev_only();
+    set_setting('app_apk', ''); @unlink(APK_DIR . '/taleen.apk');
+    out(['ok' => true]);
 }
 
 default: if (str_starts_with($r, 'live.')) live_route($r); fail('طلب غير معروف', 404);
