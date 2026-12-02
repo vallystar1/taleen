@@ -2,7 +2,7 @@
 /* تالين — نواة الخادم: الإعدادات، وقاعدة البيانات، والأدوات، والدخول والصلاحيات. */
 declare(strict_types=1);
 
-const T_VERSION = '2.5.2';
+const T_VERSION = '2.5.3';
 const T_SCHEMA = 4; // رقم مخطط قاعدة البيانات — يزيد مع كل تعديل على الجداول
 define('T_DATA', dirname(__DIR__) . '/data');
 define('T_ROOT', dirname(__DIR__, 2)); // جذر المنصة (فيه server وwww)

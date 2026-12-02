@@ -24,12 +24,20 @@
     if (!a || !b) return 0;
     if (a === b) return 1;
     const sa = skel(a), sb = skel(b);
-    if (sa.length >= 2 && sa === sb) return 0.9;
-    // «و» أو «ف» العاطفة قد يفصلها التعرّف أو يلصقها
-    for (const p of ['و', 'ف', 'ب', 'ل']) { if (a === p + b || b === p + a) return 0.8; }
+    // «و» أو «ف» العاطفة قد يفصلها التعرّف أو يلصقها؛ لكن نقصها أو زيادتها في القراءة خطأ إلا في «مبتدئ»
+    for (const p of ['و', 'ف', 'ب', 'ل']) { if (a === p + b || b === p + a) return 0.7; }
+    // فرق ألف بس في كلمة طويلة (الرحمن/الرحمان، السموات/السماوات) = إملاء الرسم، مش خطأ
+    if (Math.min(a.length, b.length) >= 5 && a.replace(/ا/g, '') === b.replace(/ا/g, '')) return 0.95;
+    if (sa.length >= 2 && sa === sb) {
+      // 2.5.3: نفس الحروف بس آخر الكلمة اتغيّر (العالمين/العالمون، الصالحون/الصالحين) = خطأ إعراب، مش فرق إملاء
+      const ea = a.slice(-2), eb = b.slice(-2);
+      if (a.length >= 4 && b.length >= 4 && ea !== eb && /[اوين]/.test(ea + eb)) return 0.6;
+      return 0.9;
+    }
+
     return 1 - lev(a, b) / Math.max(a.length, b.length);
   }
-  const LEVEL = { easy: 0.62, mid: 0.72, strict: 0.82 };
+  const LEVEL = { easy: 0.62, mid: 0.84, strict: 0.9 };
   const JOIN = 0.9; // حد ضمّ كلمتين أو تقسيم كلمة
   const STOP = new Set(['اعوذ', 'بالله', 'من', 'الشيطان', 'الرجيم', 'بسم', 'الله', 'الرحمن', 'الرحيم', 'صدق', 'العظيم']);
 
@@ -79,28 +87,30 @@
       const sj = sim(W[this.p].n + W[this.p + 1].n, n);
       if (sj >= JOIN && sj > sim(W[this.p + 1].n, n)) { this.accept(this.p); this.accept(this.p); return this.events.slice(before); }
     }
+    // 2.5.3: كلمة غلط وبعدها الكلمة اللي بعد الموضع = إبدال (قبل ما نعتبرها تكرار لكلمة سابقة شبهها)
+    if (this.pending.length && this.match(this.p + 1, n)) return this.skipTo(1, before);
     // تكرار لما سبق: لا يُحسب خطأ
     for (let k = 1; k <= 6; k++) if (this.p - k >= 0 && this.match(this.p - k, n) && sim(W[this.p - k].n, n) > 0.9) { this.pending = []; return []; }
     // نقص كلمة أو كلمتين أو ثلاث
-    for (let k = 1; k <= 3; k++) {
-      if (this.match(this.p + k, n)) {
-        const pend = this.pending.splice(0);
-        for (let j = 0; j < k; j++) {
-          if (pend[j]) this.sub(this.p + j, pend[j]);
-          else if (this.opts.level === 'easy' && k === 1 && W[this.p].n.length <= 2) { /* حرف عطف أو جر سقط من التعرف غالبًا */ }
-          else this.emit({ type: 'miss', i: this.p + j });
-        }
-        for (let j = k; j < pend.length; j++) this.emit({ type: 'add', i: this.p + k, said: pend[j] });
-        this.p += k; this.accept(this.p);
-        return this.events.slice(before);
-      }
-    }
+    for (let k = 1; k <= 3; k++) if (this.match(this.p + k, n)) return this.skipTo(k, before);
     this.pending.push(n);
     if (this.pending.length >= 3) this.resolveFar();
     return this.events.slice(before);
   };
+  // القارئ وصل للكلمة p+k: اللي قبلها إما إبدال (لو قال كلمة مكانها) أو نقص
+  Session.prototype.skipTo = function (k, before) {
+    const W = this.words; const pend = this.pending.splice(0);
+    for (let j = 0; j < k; j++) {
+      if (pend[j]) this.sub(this.p + j, pend[j]);
+      else if (this.opts.level === 'easy' && k === 1 && W[this.p].n.length <= 2) { /* حرف عطف أو جر سقط من التعرف غالبًا */ }
+      else this.emit({ type: 'miss', i: this.p + j });
+    }
+    for (let j = k; j < pend.length; j++) this.emit({ type: 'add', i: this.p + k, said: pend[j] });
+    this.p += k; this.accept(this.p);
+    return this.events.slice(before);
+  };
   Session.prototype.accept = function (i) {
-    if (this.pending.length && this.opts.level === 'strict') for (const x of this.pending) this.emit({ type: 'add', i, said: x });
+    if (this.pending.length && this.opts.level !== 'easy') for (const x of this.pending) this.emit({ type: 'add', i, said: x });
     this.pending = [];
     this.emit({ type: 'ok', i }); this.lastOk = i; this.p = i + 1;
     if (this.p >= this.words.length) { this.done = true; this.emit({ type: 'done' }); }
@@ -147,7 +157,7 @@
   };
   Session.prototype.score = function () {
     const covered = Math.max(1, (this.lastOk - (this.startAt || 0)) + 1);
-    const errs = this.stats.sub + this.stats.miss + this.stats.jump + this.stats.similar + (this.opts.level === 'strict' ? this.stats.add + this.stats.variant : this.stats.variant);
+    const errs = this.stats.sub + this.stats.miss + this.stats.jump + this.stats.similar + (this.opts.level === 'easy' ? this.stats.variant : this.stats.add + this.stats.variant);
     const pct = Math.max(0, Math.round(100 * (1 - errs / covered)));
     const grade = pct >= 98 ? 'ممتاز' : pct >= 90 ? 'جيد جدًا' : pct >= 80 ? 'جيد' : pct >= 65 ? 'مقبول' : 'يحتاج إلى مراجعة';
     return { pct, grade, errs, covered };
