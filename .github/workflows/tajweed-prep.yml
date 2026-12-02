@@ -22,9 +22,9 @@ jobs:
       - name: تثبيت الأدوات
         run: |
           which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
-          pip install onnxruntime numpy faster-whisper quran-transcript levenshtein huggingface_hub
+          pip install onnxruntime onnx numpy faster-whisper quran-transcript levenshtein huggingface_hub
       - name: تنزيل النموذج
-        run: python -c "from huggingface_hub import snapshot_download; snapshot_download('HisnLabs/tajweed-v2', local_dir='model', allow_patterns=['*.py','*.json','onnx/model-int8.onnx','LICENSE*','README.md'])"
+        run: python -c "from huggingface_hub import snapshot_download; snapshot_download('HisnLabs/tajweed-v2', local_dir='model', allow_patterns=['*.py','*.json','onnx/model-int8.onnx','onnx/model-fp32.onnx','LICENSE*','README.md'])"
       - name: عينات
         run: |
           mkdir -p clips
@@ -34,6 +34,8 @@ jobs:
           done
       - name: التجهيز
         run: python tools/tajweed_prep.py "$PWD/model" "$PWD/clips" "$PWD/out"
+      - name: نسخة الويب من النموذج
+        run: python tools/tajweed_webmodel.py "$PWD/model" "$PWD/out/vectors" "$PWD/out/tajweed-web-int8.onnx"
       - name: التغليف
         run: |
           cp model/onnx/model-int8.onnx out/tajweed-int8.onnx
@@ -45,12 +47,13 @@ jobs:
       - name: النشر
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: tajweed-data-3
+          tag_name: tajweed-data-4
           name: بيانات التصحيح على الموبايل (للمطوّر)
           prerelease: true
           make_latest: false
           files: |
             out/tajweed-int8.onnx
+            out/tajweed-web-int8.onnx
             out/tajweed-config.json
             tajweed-ref-hafs.zip
             tajweed-vectors.zip
