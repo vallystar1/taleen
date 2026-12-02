@@ -45,7 +45,7 @@ jobs:
       - name: النشر
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: tajweed-data-2
+          tag_name: tajweed-data-3
           name: بيانات التصحيح على الموبايل (للمطوّر)
           prerelease: true
           make_latest: false

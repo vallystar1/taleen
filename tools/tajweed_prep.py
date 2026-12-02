@@ -38,7 +38,7 @@ for s in range(1, 115):
             r = imam.expected(words)
             spans = [x for sp in r.spans for x in sp]
             units = [[u.s, u.e, KINDS.index(u.kind), u.word, u.golden, sorted(u.allowed), RULES.index(u.rule), u.char] for u in r.units]
-            rows.append([r.phonemes, spans, units, len(words)])
+            rows.append([r.phonemes, spans, units, len(words), words])
         except Exception as e:  # آية ما اتحسبتش: نكمّل ونسجّلها
             errors.append(f"{s}:{a} {type(e).__name__}: {e}")
             rows.append(None)
