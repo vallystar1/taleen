@@ -3,7 +3,7 @@
 const { chromium } = require('playwright');
 let pass = 0, fail = 0; const ok = (n, c, x) => { if (c) { pass++; console.log('✓ ' + n); } else { fail++; console.log('✗ ' + n + (x ? ' — ' + x : '')); } };
 const [BASE, WAV, HP] = process.argv.slice(2);
-const EXE = process.env.CHROME || undefined;
+const EXE = process.env.CHROME || undefined; const logs = [];
 const mockOrt = (mutate) => `
   window.ort = { env: { wasm: {} }, Tensor: function (type, data, dims) { this.type = type; this.data = data; this.dims = dims; },
     InferenceSession: { create: async () => ({ run: async (f) => {
@@ -16,7 +16,7 @@ const mockOrt = (mutate) => `
   const b = await chromium.launch({ executablePath: EXE, args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${WAV}`, '--autoplay-policy=no-user-gesture-required'] });
   async function session(mutate, settings) {
     const ctx = await b.newContext({ permissions: ['microphone'] });
-    const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(JSON.stringify(m.location()))) errs.push('console: ' + m.text() + ' @ ' + JSON.stringify(m.location())); }); p.on('response', (r) => { if (r.status() >= 400) errs.push('HTTP ' + r.status() + ' ' + r.url()); });
+    const p = await ctx.newPage(); const errs = []; p.on('console', (m) => logs.push(m.type() + ': ' + m.text())); p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/favicon/.test(JSON.stringify(m.location()))) errs.push('console: ' + m.text() + ' @ ' + JSON.stringify(m.location())); }); p.on('response', (r) => { if (r.status() >= 400) errs.push('HTTP ' + r.status() + ' ' + r.url()); });
     if (HP) await p.addInitScript(mockOrt(mutate)); else if (mutate) return null;
     await p.addInitScript((st) => localStorage.setItem('taleen.v1', JSON.stringify({ solo: true, settings: st })), settings);
     await p.goto(BASE + '/www/index.html'); await p.waitForSelector('#bnav button');
@@ -29,11 +29,16 @@ const mockOrt = (mutate) => `
   // 1) قراءة صحيحة (الحصري: الفاتحة ١-٢)
   let { p, ctx, errs, ms } = await session(0, base);
   let t = await p.locator('main').innerText();
+  if (!(await p.locator('.score').count())) {
+    console.log('— تشخيص —', JSON.stringify(await p.evaluate(() => ({ pos: (document.getElementById('rpos') || {}).textContent, alert: document.getElementById('alert').textContent, live: document.getElementById('live').textContent,
+      ort: !!window.ort, stats: window.TaleenHear.model.stats, sess: !!window.TaleenHear.model.sess, log: (document.getElementById('rlog') || {}).textContent, iso: window.crossOriginIsolated }))));
+    console.log('— الكونسول —', logs.slice(-30).join('\n'));
+  }
   ok(`قراءة صحيحة: النتيجة ظهرت لوحدها بعد آخر آية (${Math.round(ms / 1000)} ث)`, await p.locator('.score').count() === 1, t.slice(0, 300));
   ok('قراءة صحيحة: ممتاز ١٠٠٪', t.includes('١٠٠٪') && t.includes('ممتاز'), t.slice(0, 200));
   ok('قراءة صحيحة: ٨ كلمات', t.includes('٨ كلمات'), t.slice(0, 300));
   ok('تسجيل التسميع يتسمع في النتيجة', await p.locator('audio[aria-label="تسجيل تسميعك"]').count() === 1);
-  const h = await p.evaluate(() => JSON.parse(localStorage.getItem('taleen.v1')).history[0]);
+  const h = await p.evaluate(() => (JSON.parse(localStorage.getItem('taleen.v1')).history || [])[0]);
   ok('السجل: محفوظ بالمصحّح على الهاتف', h && h.engine === 'local' && h.a1 === 1 && h.a2 === 2 && h.pct === 100, JSON.stringify(h).slice(0, 200));
   ok('لا أخطاء (صحيحة)', errs.length === 0, errs.join(' | '));
   const st = await p.evaluate(() => (window.TaleenHear.model.stats || []));
