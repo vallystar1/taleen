@@ -3,6 +3,10 @@ name: بناء تطبيق تالين
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'tests/**'
+      - 'tools/tajweed_test.py'
+      - '.github/workflows/tajweed-test.yml'
   workflow_dispatch: {}
 
 permissions:

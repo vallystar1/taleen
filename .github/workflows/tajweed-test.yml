@@ -1,0 +1,56 @@
+name: تجربة نموذج التشكيل والتجويد
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tests/tajweed/**'
+      - 'tools/tajweed_test.py'
+      - '.github/workflows/tajweed-test.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+
+      - name: تثبيت الأدوات
+        run: |
+          which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          pip install onnxruntime numpy faster-whisper quran-transcript levenshtein huggingface_hub
+
+      - name: تنزيل النموذج
+        run: |
+          python -c "from huggingface_hub import snapshot_download; snapshot_download('HisnLabs/tajweed-v2', local_dir='model', allow_patterns=['*.py','*.json','onnx/model-int8.onnx','*.txt','*.md'])"
+          ls -la model model/onnx
+
+      - name: تلاوات مرجعية صحيحة (قرّاء محترفين)
+        run: |
+          mkdir -p tests/tajweed
+          for r in Husary_128kbps Alafasy_128kbps Minshawy_Murattal_128kbps; do
+            for sa in 001001 001002 001003 001004 001005 001006 001007 112001 112002 112003 112004 002002 002003; do
+              s=$((10#${sa:0:3})); a=$((10#${sa:3:3}))
+              curl -sfL -o "tests/tajweed/$s-$a-pro-$r.mp3" "https://everyayah.com/data/$r/$sa.mp3" || echo "تعذّر $r $sa"
+            done
+          done
+          ls tests/tajweed | wc -l
+
+      - name: تشغيل النموذج
+        run: python tools/tajweed_test.py "$PWD/model" "$PWD/tests/tajweed" "$PWD/tajweed-report.md"
+
+      - name: التقرير
+        if: always()
+        run: test -f tajweed-report.md && cat tajweed-report.md >> $GITHUB_STEP_SUMMARY || true
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: tajweed-report
+          path: |
+            tajweed-report.md
+            tajweed-report.json
