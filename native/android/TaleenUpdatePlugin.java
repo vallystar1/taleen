@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @CapacitorPlugin(name = "TaleenUpdate")
 public class TaleenUpdatePlugin extends Plugin {
     /** مستوى الجزء الأصلي (الأندرويد) — يزيد لما نضيف حاجة أصلية جديدة، ومعاه native/android/MIN_NATIVE. */
-    public static final int NATIVE_LEVEL = 1;
+    public static final int NATIVE_LEVEL = 2;
 
     private static final String P = "TaleenOta";
     private static final String CAP = "CapWebViewSettings", CAP_PATH = "serverBasePath";

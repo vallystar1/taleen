@@ -12,6 +12,8 @@ mkdir -p "$STAGE/pkg"
 cp -r "$SRC/server" "$SRC/www" "$SRC/index.html" "$SRC/.htaccess" "$STAGE/pkg/"
 # لا إعدادات ولا قواعد بيانات ولا نسخ احتياطية من جهاز التطوير
 find "$STAGE/pkg/server/data" -mindepth 1 ! -name .htaccess -exec rm -rf {} + 2>/dev/null || true
+# ملفات المصحّح على الهاتف (النموذج ومحرّكه) جوه التطبيق نفسه، والمنصة مش محتاجاها
+rm -rf "$STAGE/pkg/www/tj"
 # قائمة الملفات وبصماتها لفحص الإصدار من لوحة المطوّر
 php -r '
 $root = $argv[1]; $files = [];

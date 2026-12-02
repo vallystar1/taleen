@@ -25,6 +25,9 @@ jobs:
       - name: تثبيت المكتبات
         run: npm install
 
+      - name: ملفات المصحّح على الهاتف (النموذج + محرّك ONNX + النطق المرجعي)
+        run: bash tools/fetch-tj.sh
+
       - name: رقم الإصدار
         run: |
           N=$((100 + ${{ github.run_number }}))

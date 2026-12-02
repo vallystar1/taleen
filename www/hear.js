@@ -71,8 +71,10 @@
     let data = mel.data;
     if (fr !== mel.frames) { data = new Float32Array(NMEL * fr); for (let m = 0; m < NMEL; m++) data.set(mel.data.subarray(m * mel.frames, m * mel.frames + fr), m * fr); }
     const { ort } = M;
+    const t0 = performance.now();
     const res = await M.sess.run({ mel: new ort.Tensor('float32', data, [1, NMEL, fr]), riwaya: new ort.Tensor('int64', BigInt64Array.from([BigInt(Math.max(0, M.riwayat.indexOf(riwaya || 'hafs')))]), [1]) });
     const lp = res.logprobs; const [, frames, nsym] = lp.dims;
+    (M.stats = M.stats || []).push({ audio: x.length / SR, ms: Math.round(performance.now() - t0) });
     return root.TaleenTajweed.ctcDecode(lp.data, frames, nsym, M.phonemes, y.length / SR, LEAD);
   }
 
@@ -82,6 +84,7 @@
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
     const AC = root.AudioContext || root.webkitAudioContext;
     const ctx = new AC({ sampleRate: SR });
+    try { if (ctx.state === 'suspended') await ctx.resume(); } catch { /* */ }
     const src = ctx.createMediaStreamSource(stream);
     const node = ctx.createScriptProcessor(4096, 1, 1);
     const pauseS = opts.pause || 0.6, maxS = opts.max || 24, minS = opts.minSpeech || 0.8;

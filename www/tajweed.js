@@ -82,7 +82,7 @@
     const [ph, flat, units] = row;
     const spans = []; for (let k = 0; k < flat.length; k += 2) spans.push([flat[k], flat[k + 1]]);
     return {
-      words: words || spans.map((_, k) => String(k)), phonemes: ph, spans,
+      words: words || row[4] || spans.map((_, k) => String(k)), phonemes: ph, spans,
       units: units.map((u) => ({ s: u[0], e: u[1], kind: KINDS[u[2]], word: u[3], golden: u[4], allowed: u[5], rule: RULES[u[6]], char: u[7] })),
       ends: [spans.length - 1], riwaya: 'hafs',
     };

@@ -1,0 +1,39 @@
+name: اختبار المصحّح على الهاتف (onnxruntime-web)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'www/tajweed.js'
+      - 'www/hear.js'
+      - 'www/app.js'
+      - 'tests/tajweed-web-test.js'
+      - 'tools/fetch-tj.sh'
+      - '.github/workflows/tajweed-web.yml'
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 20 }
+      - name: ملفات المصحّح
+        run: bash tools/fetch-tj.sh
+      - name: Playwright
+        run: |
+          npm init -y >/dev/null && npm install --no-save playwright@1.49.1
+          npx playwright install --with-deps chromium
+      - name: 'ملف التلاوة (الحصري - الفاتحة ١-٢)'
+        run: |
+          sudo apt-get install -y ffmpeg >/dev/null 2>&1 || true
+          curl -sfL -o a1.mp3 https://everyayah.com/data/Husary_128kbps/001001.mp3
+          curl -sfL -o a2.mp3 https://everyayah.com/data/Husary_128kbps/001002.mp3
+          ffmpeg -loglevel error -y -f lavfi -t 1.2 -i anullsrc=r=16000:cl=mono sil.wav
+          ffmpeg -loglevel error -y -i a1.mp3 -i sil.wav -i a2.mp3 -i sil.wav -i sil.wav -i sil.wav -filter_complex "[0]aresample=16000,aformat=channel_layouts=mono[a];[2]aresample=16000,aformat=channel_layouts=mono[b];[a][1][b][3][4][5]concat=n=6:v=0:a=1" -ar 48000 -ac 1 fatiha12.wav
+      - name: الاختبار
+        run: |
+          python3 -m http.server 8080 >/dev/null 2>&1 &
+          sleep 1
+          node tests/tajweed-web-test.js http://127.0.0.1:8080 "$PWD/fatiha12.wav"
