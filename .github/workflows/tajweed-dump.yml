@@ -1,0 +1,34 @@
+name: قراءة كود نموذج التجويد
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/tajweed-dump.yml'
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - run: pip install onnxruntime numpy faster-whisper quran-transcript levenshtein huggingface_hub
+      - run: python -c "from huggingface_hub import snapshot_download; snapshot_download('HisnLabs/tajweed-v2', local_dir='model', allow_patterns=['*.py','*.json','*.txt','*.md'])"
+      - name: الملفات
+        run: |
+          cd model; ls -la
+          for f in config.json inference.py imam.py modeling.py warsh.py; do echo "=====FILE $f"; cat "$f"; echo; done
+      - name: quran_transcript
+        run: |
+          python - <<'P'
+          import quran_transcript, inspect, os, pkgutil
+          print("=====QT", quran_transcript.__file__, getattr(quran_transcript,'__version__',''))
+          d=os.path.dirname(quran_transcript.__file__)
+          for root,_,fs in os.walk(d):
+              for f in fs:
+                  p=os.path.join(root,f); print("QTFILE", p, os.path.getsize(p))
+          print([n for n in dir(quran_transcript) if not n.startswith('_')])
+          from quran_transcript import Aya
+          a=Aya(1,2).get(); print("AYA", a)
+          P
