@@ -56,7 +56,7 @@
     if (M.loading) return M.loading;
     M.loading = (async () => {
       const ort = root.ort; if (!ort) throw new Error('محرك النموذج غير موجود');
-      ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = base + 'ort/';
+      ort.env.wasm.numThreads = 1; ort.env.wasm.wasmPaths = new URL(base + 'ort/', root.location.href).href;
       const cfg = await (await fetch(base + 'config.json')).json();
       M.phonemes = cfg.phonemes; M.riwayat = cfg.riwayat;
       M.sess = await ort.InferenceSession.create(base + 'model.onnx', { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
