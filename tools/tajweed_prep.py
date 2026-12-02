@@ -79,3 +79,53 @@ for name in sorted(os.listdir(CLIPS)):
                            "madd": [{"rule": m["rule"], "heard": m["heard"]} for m in w["madd"]]} for w in res]},
               open(f"{OUT}/vectors/{base}.json", "w", encoding="utf-8"), ensure_ascii=False)
     print("عينة", base, heard[:60])
+
+# 3) حالات اختبار للمحرك: أخطاء صناعية على النطق المرجعي (حركة، حرف، حذف، زيادة، مد) + opcodes بتاع Levenshtein
+import random  # noqa: E402
+import Levenshtein  # noqa: E402
+rnd = random.Random(7)
+PH = json.load(open(os.path.join(MODEL, 'config.json')))['phonemes']
+LETTERS = [p for p in PH if p not in 'َُِاۦۥ' and len(p) == 1]
+cases, ops = [], []
+
+
+def mutate(p):
+    kind = rnd.choice(['vowel', 'letter', 'drop', 'insert', 'madd_short', 'madd_long', 'none', 'multi'])
+    s = list(p)
+    def one(k):
+        i = rnd.randrange(len(s))
+        if k == 'vowel':
+            idx = [j for j, c in enumerate(s) if c in 'َُِ']
+            if idx: j = rnd.choice(idx); s[j] = rnd.choice([v for v in 'َُِ' if v != s[j]])
+        elif k == 'letter':
+            idx = [j for j, c in enumerate(s) if c in LETTERS]
+            if idx: j = rnd.choice(idx); s[j] = rnd.choice([c for c in LETTERS if c != s[j]])
+        elif k == 'drop': del s[i]
+        elif k == 'insert': s.insert(i, rnd.choice(LETTERS + list('َُِ')))
+        elif k in ('madd_short', 'madd_long'):
+            idx = [j for j, c in enumerate(s) if c in 'اۦۥ']
+            if idx:
+                j = rnd.choice(idx)
+                if k == 'madd_short': del s[j]
+                else: s.insert(j, s[j]); s.insert(j, s[j])
+    if kind == 'multi':
+        for _ in range(3): one(rnd.choice(['vowel', 'letter', 'drop', 'insert', 'madd_short', 'madd_long']))
+    elif kind != 'none':
+        one(kind)
+    return kind, ''.join(s)
+
+
+for _ in range(1500):
+    s = rnd.randint(1, 114); n = Aya(s, 1).get().num_ayat_in_sura; a = rnd.randint(1, n)
+    words = Aya(s, a).get().uthmani.split(' ')
+    if len(words) > 40: continue
+    r = imam.expected(words)
+    kind, heard = mutate(r.phonemes)
+    ops.append([r.phonemes, heard, [list(o) for o in Levenshtein.opcodes(r.phonemes, heard)]])
+    if len(cases) < 700:
+        res = imam.listen(r, heard, langs=('ar',))
+        cases.append({"s": s, "a": a, "kind": kind, "heard": heard,
+                      "out": [{"ok": w["ok"], "notes": [[x["rule"], x["severity"], x["msg"]["ar"]] for x in w["notes"]], "madd": [[m["rule"], m["heard"]] for m in w["madd"]]} for w in res]})
+json.dump(ops, open(f"{OUT}/vectors/opcodes.json", "w", encoding="utf-8"), ensure_ascii=False)
+json.dump(cases, open(f"{OUT}/vectors/listen.json", "w", encoding="utf-8"), ensure_ascii=False)
+print("حالات المحرك:", len(cases), "opcodes:", len(ops))
