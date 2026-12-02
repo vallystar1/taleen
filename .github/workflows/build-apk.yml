@@ -5,8 +5,8 @@ on:
     branches: [main]
     paths-ignore:
       - 'tests/**'
-      - 'tools/tajweed_test.py'
-      - '.github/workflows/tajweed-test.yml'
+      - 'tools/tajweed_*.py'
+      - '.github/workflows/tajweed-*.yml'
   workflow_dispatch: {}
 
 permissions:

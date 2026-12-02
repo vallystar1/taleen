@@ -1,0 +1,57 @@
+name: تجهيز بيانات التصحيح على الموبايل
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/tajweed_prep.py'
+      - '.github/workflows/tajweed-prep.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  prep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: تثبيت الأدوات
+        run: |
+          which ffmpeg || (sudo apt-get update && sudo apt-get install -y ffmpeg)
+          pip install onnxruntime numpy faster-whisper quran-transcript levenshtein huggingface_hub
+      - name: تنزيل النموذج
+        run: python -c "from huggingface_hub import snapshot_download; snapshot_download('HisnLabs/tajweed-v2', local_dir='model', allow_patterns=['*.py','*.json','onnx/model-int8.onnx','LICENSE*','README.md'])"
+      - name: عينات
+        run: |
+          mkdir -p clips
+          for x in Husary_128kbps:001001 Husary_128kbps:001002 Husary_128kbps:112001 Husary_128kbps:002002 Minshawy_Murattal_128kbps:001007 Alafasy_128kbps:002003 Alafasy_128kbps:001005; do
+            r=${x%%:*}; sa=${x##*:}; s=$((10#${sa:0:3})); a=$((10#${sa:3:3}))
+            curl -sfL -o "clips/$s-$a-$r.mp3" "https://everyayah.com/data/$r/$sa.mp3"
+          done
+      - name: التجهيز
+        run: python tools/tajweed_prep.py "$PWD/model" "$PWD/clips" "$PWD/out"
+      - name: التغليف
+        run: |
+          cp model/onnx/model-int8.onnx out/tajweed-int8.onnx
+          cp model/config.json out/tajweed-config.json
+          (cd out && zip -qr ../tajweed-ref-hafs.zip ref && zip -qr ../tajweed-vectors.zip vectors)
+          (cd model && zip -q ../tajweed-model-src.zip *.py README.md LICENSE* 2>/dev/null || zip -q ../tajweed-model-src.zip *.py README.md)
+          ls -la *.zip out/*.onnx
+          du -sh out/ref
+      - name: النشر
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: tajweed-data-1
+          name: بيانات التصحيح على الموبايل (للمطوّر)
+          prerelease: true
+          make_latest: false
+          files: |
+            out/tajweed-int8.onnx
+            out/tajweed-config.json
+            tajweed-ref-hafs.zip
+            tajweed-vectors.zip
+            tajweed-model-src.zip
